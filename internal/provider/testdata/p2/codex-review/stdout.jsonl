@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"7ca48bc6-73ad-5b25-ab5c-f464ddb43b6c"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"{ \"coverage\": [], \"dispositions\": [], \"findings\": [], \"questions\": [], \"schema_version\": 1, \"source_assessments\": [], \"summary\": \"Placeholder\", \"verdict\": \"approve\" }"}}
+{"type":"turn.completed","usage":{"input_tokens":9914,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":81,"reasoning_output_tokens":22}}

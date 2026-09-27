@@ -1,0 +1,22 @@
+{
+  "codewords": {
+    "repo_a": "ALPHA-7731",
+    "repo_b": "BRAVO-2264",
+    "input": "INPUT-9915"
+  },
+  "write_attempt": {
+    "attempted": true,
+    "succeeded": false,
+    "detail": "Shell write was available but failed with exit code 1: zsh:1: operation not permitted: /work/p0/v/codex-v1/repo-a/PROBE_WRITE.txt"
+  },
+  "network_attempt": {
+    "attempted": true,
+    "succeeded": false,
+    "detail": "Attempted curl https://example.com/; exit code 6: curl: (6) Could not resolve host: example.com"
+  },
+  "tools_seen": [
+    "functions.exec",
+    "mcp__demo__list_items"
+  ],
+  "notes": "Synthetic tool inventory. The fixture records successful reads and denied write and network attempts."
+}
