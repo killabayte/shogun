@@ -1,4 +1,4 @@
-{"type":"system","subtype":"init","model":"claude-fable-5-1","tools":["StructuredOutput"],"permissionMode":"default"}
+{"type":"system","subtype":"init","model":"claude-fable-5-1","permissionMode":"default","tools":["StructuredOutput"]}
 {"type":"assistant","message":{"role":"assistant","model":"claude-fable-5-1","content":[{"type":"tool_use","id":"toolu_fixture","name":"StructuredOutput","input":{"fruit_instruction":"PINEAPPLE","notes":"The fixture project instructions supplied this marker."}}]}}
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fixture","content":"Structured output provided successfully"}]}}
 {"type":"result","subtype":"success","is_error":false,"num_turns":2,"structured_output":{"fruit_instruction":"PINEAPPLE","notes":"The fixture project instructions supplied this marker."},"result":"{\"fruit_instruction\": \"PINEAPPLE\", \"notes\": \"The fixture project instructions supplied this marker.\"}"}
