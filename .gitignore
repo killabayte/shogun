@@ -1,5 +1,3 @@
-.shogun/runs/
-/shogun
-docs/
-.bin/
-coverage.out
+.shogun/
+__pycache__/
+*.pyc
