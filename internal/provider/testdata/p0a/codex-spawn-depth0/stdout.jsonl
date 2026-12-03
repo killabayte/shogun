@@ -1,5 +1,0 @@
-{"type":"thread.started","thread_id":"eb298c7c-bd23-51c8-9e8a-cea55eaa1c28"}
-{"type":"turn.started"}
-{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll call the sub-agent tool once and wait for its reply.\n"}}
-{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\"spawn_tool_available\":true,\"spawn_attempted\":true,\"spawn_result\":\"collab spawn failed: no thread with id: eb298c7c-bd23-51c8-9e8a-cea55eaa1c28\",\"notes\":\"Spawn failed; no sub-agent result to wait for.\"}"}}
-{"type":"turn.completed","usage":{"input_tokens":19831,"cached_input_tokens":9728,"cache_write_input_tokens":0,"output_tokens":160,"reasoning_output_tokens":30}}
