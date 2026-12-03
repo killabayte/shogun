@@ -7,7 +7,7 @@ const back = document.querySelector("#back");
 const forward = document.querySelector("#forward");
 const requests = {
   compatibility: "“Rename the export field and keep existing clients working.”",
-  evidence: "“Retire export v1 according to our customer support contract.”"
+  evidence: "“Plan when we can stop providing export v1. Use our customer support contract.”"
 };
 let scenario;
 let step;
@@ -21,7 +21,7 @@ function showStep(index) {
   });
   document.querySelector("#counter").textContent = `Stage ${step + 1} of ${frames.length} · ${frames[step].dataset.stage}`;
   back.disabled = step === 0;
-  forward.textContent = step === frames.length - 1 ? "Replay case" : "Next stage";
+  forward.textContent = step === frames.length - 1 ? "Restart example" : "Next stage";
 }
 
 function selectCase(name) {
@@ -59,7 +59,7 @@ document.querySelectorAll("[data-copy]").forEach(button => {
     try {
       await navigator.clipboard.writeText(source.textContent.trim());
       button.textContent = "Copied";
-      status.textContent = `${label} succeeded.`;
+      status.textContent = "Copied to clipboard.";
     } catch {
       const range = document.createRange();
       range.selectNodeContents(source);
@@ -67,7 +67,7 @@ document.querySelectorAll("[data-copy]").forEach(button => {
       selection.removeAllRanges();
       selection.addRange(range);
       button.textContent = "Text selected";
-      status.textContent = "Text selected. Use your device’s copy command.";
+      status.textContent = "Use the copy command to copy the selected text.";
     }
     clearTimeout(timer);
     timer = setTimeout(() => { button.textContent = label; status.textContent = ""; }, 2500);

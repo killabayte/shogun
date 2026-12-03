@@ -1,89 +1,70 @@
-# Shogun in Claude Code
+# Why Shogun became a Claude Code skill
 
-Design proposal, December 3, 2026. The baseline was `main` at [30c04d6](https://github.com/killabayte/shogun/tree/30c04d6f4ad4600940d0b5c5227cfcd225a0334b). This document records the intended interface, the alternatives considered and the acceptance criteria.
+This design record describes the proposal of December 3, 2026. It compares the skill with [the Go CLI at the time](https://github.com/killabayte/shogun/tree/30c04d6f4ad4600940d0b5c5227cfcd225a0334b). The team considered a gradual migration and later replaced the Go CLI. See the [README](README.md) for current commands and settings.
 
-**Implementation update.** The project subsequently adopted a full rewrite and removed the Go CLI from the working version. The staged migration below remains part of the original proposal. For current behavior, see the [README](README.md) and [Claude Code skill](.claude/skills/shogun/SKILL.md). References to the previous implementation are pinned to its original commit.
+## What the user needs
 
-## The conversation
+A user should be able to start in an existing Claude Code conversation.
 
-> Study how configuration updates work today. Here are the RFC and the Jira discussion. Work with Astra to plan the transition. Use the old RFC for context and take requirements from this task.
+> Plan the configuration change with Astra. Use the Jira discussion for requirements. Use the old specification for background.
 
-The user starts in their existing Claude Code conversation. Opus reads the task, files and supporting material, writes a plan and sends it to Astra. Astra can open the sources, identify a decision that would fail and cite an omitted requirement. Opus revises the plan or responds with evidence. The two continue while there is substantive work on blocking findings. The user receives a path to the finished Markdown and a short account of the important decisions. Executing the plan takes a separate request.
+Opus writes the plan. Astra checks the sources and identifies anything the plan missed. For example, an old client might still need a field that the plan removes. Opus can keep the field during the change and add a test with that client. The user gets the reviewed Markdown file and a summary of the decisions. Implementation starts with a separate request.
 
-An example handoff might read, “The plan is ready. Astra found that older clients would lose compatibility. Step 2 now includes a transition period and a check using an older client. One documentation improvement remains. Would you like a Jira ticket?” If the user requested a local backlog, Opus offers the same item in that format.
+## What we learned from the Go CLI
 
-## Lessons from the Go version
-
-| Observation | Design consequence |
+| What happened | Design decision |
 | --- | --- |
-| The default path already used one author and one reviewer. In a recorded `stats --json` run, Astra caught required fields disappearing from the output for damaged runs. [First review][first-review] | Keep independent comparison with the original requirements. The damaged-run defect is a regression case for the new workflow. |
-| In a fresh workspace with both CLIs installed, the binary created a run and exited with code 2, requiring `doctor --live`. That preflight spent a control call on each model. [Certificate check][certificate] · [Live preflight][preflight] | Keep diagnostics available when investigating problems. Spend the first model call on the user's actual task and surface model errors there. |
-| The fast path allowed four physical attempts and ten active minutes. Its separate two-round limit could consume a round on an internal contract failure before Astra saw a draft. [Budgets][budgets] · [Review loop][fast] | Allow further substantive revisions. Handle protocol failures and repeated disagreements separately. |
-| For a two-step plan, the author returned 14 facts and five requirements. The fast path expanded the answer into research, outline and step files, then required an explicit approval and coverage checks. [Recorded draft][draft] · [Plan handling][fast] | Keep findings structured. Let the task determine the size and shape of its plan. |
-| With identical recorded model answers, treating an old plan as `--input` asked the user a question. Passing it as `--reference` published after the first review. The task already gave its own requirements precedence. Private URLs could also require a manual export. [Replay cases][replays] · [Input handling][inputs] | Respect source precedence expressed in ordinary language and share accessible material when only one client can reach it. |
-| Stable IDs carried findings across rounds. Publication bound approval to the actual text and recovered after interruption. Open minor findings went into the run's `review-notes.md`. [Ledger][ledger] · [Publication][publication] · [Review notes][fast] | Preserve finding identity, revision binding and recovery. Let the user decide what to do with optional findings in the conversation. |
+| Astra found missing fields in `stats --json` for damaged runs. [Recorded review][first-review] | Keep an independent reviewer. Check the plan against the original requirements. |
+| A new run exited with code 2 until the user ran `doctor --live`. This check called both models. [Startup check][certificate] · [Model checks][preflight] | Use the first model call for the task. Report access errors when they occur. |
+| The CLI allowed four attempts, ten active minutes and two review rounds. An internal error could use a round before Astra saw the draft. [Limits][budgets] · [Review loop][fast] | Let the models continue when another review can resolve a problem. Handle failed calls separately. |
+| For a two-step plan, the author returned 14 facts and five requirements. The CLI created several files and required another approval. [Recorded draft][draft] · [Plan files][fast] | Let the task determine how much detail the plan needs. |
+| The same old plan produced different results with `--input` and `--reference`. A private link could require a manual export. [Replay tests][replays] · [Inputs][inputs] | Let users say which sources set requirements. Share a source through the client that can read it. |
+| Findings kept their IDs between reviews. Approval applied to a specific plan. The CLI could recover after an interruption. [Finding records][ledger] · [Recovery][publication] · [Review notes][fast] | Keep the IDs and review history. Let the user choose which optional findings to save. |
 
-At the time of this investigation, the previous version built on Apple Silicon with Go 1.26.3. All eight packages passed `go test -count=1 -timeout=300s ./...`, including replay tests. The local clients were Claude Code 2.1.162 and Codex CLI 0.167.0. The Codex model catalog listed `xhigh` for `gpt-6.2-astra`. An earlier project example reported `claude-opus-5-5`. Account access and latency for that pair still required a live run at that point.
+The old version passed tests in eight Go packages on Apple Silicon with Go 1.26.3. The test command was `go test -count=1 -timeout=300s ./...`. The clients were Claude Code 2.1.162 and Codex CLI 0.167.0. The Codex catalog listed `xhigh` for Astra. An earlier example named Opus. A live test was still needed to check access and response time for both models.
 
-## Responsibilities
+## Who does what
 
-**Opus leads the task.** It establishes the goal, gathers material, chooses the plan's structure, revises it and decides when to deliver. A small change may need only an outcome, a few actions and an observable check. A migration may need ordering, compatibility and rollback. A research task can end in a decision with an explicit criterion.
+- **Opus writes the plan.** A small change can have a few steps and one test. A migration can require a sequence, compatibility checks and a rollback procedure.
+- **Astra checks the plan.** Each finding identifies the affected decision, the evidence, the consequence and the condition for closing it.
+- **The helper records the review.** It sends the task and current plan to Codex. It checks the response and saves enough information to resume the run.
+- **The user makes decisions.** If sources give conflicting requirements, the models explain the conflict. The user decides which requirement applies.
 
-**Astra performs independent review.** It receives the original request, user clarifications, shared material, the actual revision and prior open findings. A useful finding identifies the affected decision, consequence, evidence and condition for closing it. Astra chooses where to investigate and can follow leads beyond the draft.
+### Model selection
 
-**Shogun handles the handoff.** The proposal called for a small review helper to invoke Codex with the user's available research tools, validate the response and bind it to a particular plan and input set. The earlier Codex adapter, ledger and run storage demonstrated these ideas. The visible deliverable is one plan, with sufficient local state to resume an interrupted exchange.
+The proposed defaults were `claude-opus-5-5` and `gpt-6.2-astra`, both at `xhigh`. The old CLI used `claude/fable:xhigh` and `codex/gpt-6-astra:xhigh`. The proposal gave the user's request priority over project settings, personal settings and built-in defaults. See the [current settings](README.md#model-settings) for the implemented order. [Old model settings][config] · [Old effort settings][effort]
 
-### Models and invocation
+The current Claude session can write the plan when its model and effort match the user's selection. Otherwise, the helper calls the selected author with `--model` and `--effort`. A skill can inherit the active session model. The design therefore checks which author will write the plan. If a model is unavailable, the user chooses a replacement. [Claude adapter][claude] · [Claude Code skill settings](https://code.claude.com/docs/en/skills#frontmatter-reference)
 
-The proposed defaults were `claude-opus-5-5` and `gpt-6.2-astra`, both at `xhigh`. The old defaults were `claude/fable:xhigh` and `codex/gpt-6-astra:xhigh`. Allow a supported model and effort for either role. The proposed precedence was the explicit request, project settings, personal settings and built-in defaults. On failure, identify the role and model and let the user choose a replacement. [Legacy defaults][config] · [Legacy effort rules][effort]
+### Sources and access
 
-The entry point is an installable Claude Code skill that supports ordinary language and an explicit command. When the current session's model and effort are known to match the selected author, Opus can lead in that session. Otherwise the skill gives the task, clarifications and evidence to the explicitly selected Claude planner. Keep one author through revisions. The previous `claude -p` adapter showed how to pass `--model` and `--effort` explicitly. [Claude adapter][claude]
+The old author prompt suggested about ten file reads. The reviewer prompt discouraged broad searches. The adapters also restricted the available tools. [Author prompt][author-prompt] · [Reviewer prompt][reviewer-prompt] · [Codex adapter][codex]
 
-Automatic skill invocation can retain the active session model. A frontmatter `model` field alone cannot guarantee the requested author. Distinguish effort requested by the caller from effort confirmed by the client. [Claude Code skill documentation](https://code.claude.com/docs/en/skills#frontmatter-reference)
+In the proposed skill, each model can use its client's tools, including history, nearby repositories and linked documents. Both can follow a source the other model missed. The skill adds no fixed limit on searches or review rounds. Client and model limits still apply.
 
-### Research freedom
+The user can identify a source as a requirement. Other links provide context. For a private document, the model with access can share an authorized excerpt and its source location. The plan records the versions that matter. If a missing fact affects a decision, the user gets a specific question.
 
-Both models choose their questions, sources, tools, depth and research order. Either can trace a dependency into a neighboring repository, inspect Git history, consult documentation or read a related discussion. This also applies to an author selected outside the current conversation.
+### Review decisions
 
-Use the reading, search and research access granted to each client. If a necessary document is available only through Claude Code, Astra can ask Claude to retrieve the specific page or perform another search. The same applies in reverse. Share the material that can be transferred with a retrievable locator. When access is genuinely missing, identify the fact and the decision that depends on it.
-
-The proposed skill adds no fixed cap on file reads, searches, rounds or context. User settings and model limits still apply. Preserve original locations and versions for large sources so each model can revisit the relevant sections. Surface important evidence and gaps in the plan.
-
-The earlier author prompt suggested roughly ten file reads, while the reviewer prompt discouraged surveying the repositories. The adapters also narrowed the tool set. The proposal retained process launching and response parsing while taking research access from the client's settings. One acceptance case is a reviewer finding a related document the author omitted and citing it to challenge an assumption. [Author prompt][author-prompt] · [Reviewer prompt][reviewer-prompt] · [Claude adapter][claude] · [Codex adapter][codex]
-
-### Sources and readiness
-
-Links provide context by default. A direction such as “follow this specification” makes a source binding. For a private page, the client with access can preserve an excerpt and its origin. The other model can then review the same material. Missing information warrants a question when it changes the decision. The user settles conflicts between binding sources in the conversation.
-
-| Latest review result | Author's next action |
+| Review result | Next action |
 | --- | --- |
-| A critical or major finding, such as data loss, incompatibility or an infeasible step | Fix the step or supply counterevidence. Astra explicitly closes, changes the severity of or retains the same finding ID. Omission leaves it open. |
-| Only medium, low or informational findings remain | Deliver if satisfied and offer a backlog. Formatting an optional item does not require another round. |
-| Missing or incomplete review, or a change to the task, material source or reviewed text | Keep the draft and obtain a review of the current revision. After a failure resume the last outstanding operation. |
-| A user decision is necessary, the same dispute repeats without new evidence, or an explicit user budget runs out | Return the current plan and specific blocker, then ask for the decision or offer to continue. A limit does not determine readiness. |
+| A critical or major finding remains open | Opus revises the plan or gives contrary evidence. Astra updates the finding under the same ID. Omitting it leaves it open. |
+| Only medium, low or informational findings remain | Opus can deliver the plan once satisfied with the current review. The user can defer optional work. |
+| A review fails, or the plan or inputs change | Keep the draft. Review the current version. After an interruption, resume the pending operation. |
+| A dispute needs a user decision, or the user's budget runs out | Show the current plan. Explain what prevents delivery and ask how to continue. |
 
-A valid review of the current revision must account for prior blockers and leave no blocking findings or questions. Opus makes the final delivery decision. Substantive changes require review of the changed text. Recording status and exporting optional findings can happen separately.
+For a backlog item, record its title, reason, plan reference and acceptance criterion. Offer Jira or the user's chosen format. Create a ticket only with permission. Save its key with the finding ID. Before retrying, check for an existing ticket. If Jira is unavailable, offer a local file. The reviewed plan can still be delivered.
 
-### Backlog
+## Proposed tests and migration
 
-Offer Jira by default, or use a local Markdown plan or other agreed format. Each item needs a title, rationale, plan reference and acceptance criterion. The user selects which items to export. When there are none, hand over the plan.
+The original proposal had four stages. These were acceptance tests for the design.
 
-Create Jira tickets through the configured integration only after the user agrees. Either model may read related issues during research. Persist the mapping from finding ID to ticket key and check the previous attempt after a timeout to avoid duplicates. An unavailable Jira connection leaves the reviewed plan deliverable and the proposed items available for local export.
+1. **Start from one request.** Test a simple task with one draft and one review. Test a user-selected author when the session uses another model.
+2. **Resume a review.** Test a third revision, an omitted finding ID, an open major finding and a review with only medium findings. Test a changed plan and an interruption after a successful response.
+3. **Share evidence and optional work.** Test an old specification, a missing required source and a source available to only one model. Test a reviewer finding that source independently. Test declining a backlog entry and retrying an export.
+4. **Compare the interfaces.** The gradual option kept the old commands so users could finish old runs. The new interface had to work without a mode selection, a manual startup check, JSON input or Jira setup.
 
-## Original implementation sequence
-
-| Stage | Proposed work | Acceptance example |
-| --- | --- | --- |
-| One request from Claude Code | Add the skill and a review operation. Carry findings, resolutions and material questions in the review response. Separate client research permissions from the old pipeline's isolation profile. Supply a single installation step. | In a clean project with authenticated CLIs, one message, one draft and one review yield a plan when there are no blockers. Test explicit model choice and starting from a different session model. |
-| Revise to readiness | Store compact run state, stable findings and a digest over the plan and inputs. Handle questions and continuation in the same conversation. | Exercise a third revision, an omitted open ID, a remaining major, a medium-only review, an edited plan and interruption immediately after a successful response. Reuse recovered results. |
-| Share evidence and backlog | Share the original task, an evolving source set and access to originals. Handle exports separately from plan readiness. | Exercise an outdated RFC, an inaccessible binding source, independent reviewer research, a document available through the other client, declining export and retrying an export. |
-| Transition the interface | Lead the README with Claude Code. The original incremental option retained the legacy commands and deferred the retirement decision until after comparison. | Existing runs could finish in the old format. New users could obtain a plan without selecting a mode, running a manual preflight, preparing JSON or configuring Jira first. |
-
-## Comparing the workflows
-
-Compare a manual Claude–Codex exchange, the old `shogun plan` and the Claude Code skill on the same tasks and models. Include a small flag change, the damaged-run JSON regression, a two-source task with an outdated draft and a research task whose deliverable is a decision.
-
-Count manual actions after installation, additional questions, calls per model and time to a usable plan. Record which errors were caught and their concrete consequences. For a simple task, aim for one user message, one draft and one review. For larger tasks, verify that an executor can use the sources, sequence and checks in the plan, and that Astra catches a known omission. Keep automation that improves the experience compared with the manual workflow.
+The proposed comparison used the same tasks and models for manual review, the Go CLI and the skill. Cases included a flag change, damaged JSON output, an outdated draft and a research decision. The measures were user actions, extra questions, model calls, time to a usable plan and errors found. For a large task, the final check was whether an engineer could implement and test the change from the plan.
 
 [first-review]: https://github.com/killabayte/shogun/blob/30c04d6f4ad4600940d0b5c5227cfcd225a0334b/cmd/shogun/testdata/live-2026-09-28-stats-json/0002-plan-reviewer.json
 [certificate]: https://github.com/killabayte/shogun/blob/30c04d6f4ad4600940d0b5c5227cfcd225a0334b/cmd/shogun/pipeline.go
