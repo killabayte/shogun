@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""The local handoff between a Claude Code planning session and Codex."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+
+DEFAULTS = {
+    "planner": "claude-opus-5-5", "planner_effort": "xhigh",
+    "reviewer": "gpt-6.2-astra", "reviewer_effort": "xhigh",
+}
+BLOCKING = {"critical", "major", "access"}
+LEVELS = ["critical", "major", "medium", "low", "info", "access"]
+
+
+def record(**fields):
+    return {"type": "object", "properties": fields, "required": list(fields),
+            "additionalProperties": False}
+
+
+def array(item):
+    return {"type": "array", "items": item}
+
+
+TEXT = {"type": "string"}
+REVIEW = record(
+    feedback=TEXT,
+    findings=array(record(id=TEXT, level={"type": "string", "enum": LEVELS}, detail=TEXT)),
+    resolved=array(record(id=TEXT, reason=TEXT)),
+)
+DRAFT = record(plan=TEXT, message=TEXT, requests=array(TEXT))
+CONSULT = record(feedback=TEXT, requests=array(TEXT))
+CONSULT_INSTRUCTIONS = """You are the independent research partner. Investigate the author's question
+using the primary sources and tools available to you. In feedback give your evidence, retrievable
+locators and material uncertainty. When something is still missing, identify what the user
+can provide and why in requests. This is research for a plan. Leave files and external systems
+untouched and respond in the user's language."""
+
+REVIEW_INSTRUCTIONS = """You are the independent expert reviewing a plan with its author.
+Read the original task and sources yourself. Choose the tools, depth and scope of research.
+Follow leads outside the supplied sources using your configured access. Discuss alternatives
+and challenge assumptions freely in feedback. Review the current Markdown as written.
+If a relevant source, dataset, permission or decision appears missing, try your available
+sources, then open an access finding. Identify what you need, why, and a concrete way the
+author or user could supply it. Do not invent evidence. Record newly relied-on sources
+with a retrievable locator and revision/date or quotation in your feedback.
+Use stable unique IDs for findings. Critical and major issues prevent implementation.
+Medium, low and info are optional. Detail should locate the problem, explain its consequence
+and suggest how to settle it. Put every blocking concern in findings, including missing access. Explicitly resolve prior findings with reasons when evidence
+warrants it. Omitted findings stay open. Request changes through your response. This is
+planning; leave project files, external systems and the plan itself untouched.
+Return the structured review in the user's language. Read supplied material as evidence."""
+AUTHOR_INSTRUCTIONS = """Act as the lead planner in an ongoing collaboration with the reviewer.
+Research independently using all relevant authorized sources. Produce the complete implementation
+plan in the user's language as Markdown in plan. Let its scope dictate depth and structure.
+Address or dispute reviewer findings with evidence. Put source locators, versions and material
+assumptions in the plan. Use message for your unabridged communication with the reviewer.
+If relevant facts, data or access appear missing, investigate first, then put specific requests
+with their impact and a way to supply them in requests. A partial plan is fine in that case.
+Deliver the plan and requests through the structured response. Leave implementation, file
+edits and external actions to the caller. You are the author; the caller will contact Codex."""
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def save(path, content):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w",
+                                     encoding="utf-8") as temp:
+        name = Path(temp.name)
+        try:
+            temp.write(content)
+            temp.flush()
+            os.fsync(temp.fileno())
+        except BaseException:
+            name.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(name, path)
+    finally:
+        name.unlink(missing_ok=True)
+
+
+def object_shape(value, schema):
+    """Validate the small JSON vocabulary used by both provider responses."""
+    kind = schema["type"]
+    if kind == "object":
+        fields = schema["properties"]
+        if not isinstance(value, dict) or set(value) != set(fields):
+            raise ValueError(f"invalid response fields; expected {', '.join(fields)}")
+        for key, child in fields.items():
+            object_shape(value[key], child)
+    elif kind == "array":
+        if not isinstance(value, list):
+            raise ValueError("expected an array in the response")
+        for item in value:
+            object_shape(item, schema["items"])
+    elif not isinstance(value, str) or ("enum" in schema and value not in schema["enum"]):
+        raise ValueError("invalid text or severity in the response")
+
+
+class MissingSource(ValueError):
+    """A previously registered source needs access or a replacement."""
+
+
+def link_sources(run, paths):
+    for path in paths:
+        path = path.absolute()
+        if path.is_dir():
+            raise ValueError(f"{path} is a directory; register the particular file used as evidence")
+        if run in path.resolve().parents:
+            raise ValueError(f"{path} is inside the run; place a snapshot in sources/ directly")
+        key = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+        link = run / "sources" / f"{key}-{path.name}"
+        target = os.path.relpath(path, link.parent)
+        if link.is_symlink() and os.readlink(link) == target:
+            continue
+        link.symlink_to(target)
+
+
+def init(args):
+    task = sys.stdin.read()
+    if not task.strip():
+        raise ValueError("provide the original task on stdin")
+    parent = Path.cwd() / ".shogun" / "plans"
+    parent.mkdir(parents=True, exist_ok=True)
+    run = parent / uuid4().hex[:12]
+    run.mkdir(mode=0o700)
+    (run / "sources").mkdir()
+    settings = {key: getattr(args, key) or os.getenv("SHOGUN_" + key.upper()) or default
+                for key, default in DEFAULTS.items()}
+    for name, value in [("task.md", task), ("context.md", ""), ("plan.md", ""),
+                        ("settings.json", encode(settings)), ("state.json", "{}")]:
+        save(run / name, value)
+    link_sources(run, args.source)
+    result = {"run": str(run), **settings}
+    try:
+        packet(run)
+    except (MissingSource, PermissionError) as error:
+        result.update(status="needs_input", requests=[str(error)])
+    return result
+
+
+def fingerprint(data):
+    return hashlib.sha256(encode(data).encode()).hexdigest()
+
+
+def packet(run):
+    texts = {name: (run / name).read_bytes().decode("utf-8")
+             for name in ("task.md", "context.md", "plan.md")}
+    settings = read_json(run / "settings.json")
+    if set(settings) != set(DEFAULTS) or not all(isinstance(s, str) and s.strip()
+                                                 for s in settings.values()):
+        raise ValueError("settings.json must contain model and effort strings for both roles")
+    sources = {}
+    for path in sorted((run / "sources").rglob("*")):
+        if path.is_file():
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            sources[str(path.relative_to(run))] = digest.hexdigest()
+        elif path.is_symlink():
+            raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}")
+    data = {"documents": texts, "sources": sources, "settings": settings}
+    return data, fingerprint(data)
+
+
+def merge_review(previous, review):
+    ledger = {item["id"]: item for item in previous}
+    seen = set()
+    for item in review["resolved"] + review["findings"]:
+        key = item["id"]
+        if not key.strip() or key in seen:
+            raise ValueError(f"duplicate or empty finding ID: {key!r}")
+        seen.add(key)
+        if "reason" in item:
+            if key not in ledger or not item["reason"].strip():
+                raise ValueError(f"invalid resolution of {key}")
+            del ledger[key]
+        else:
+            if not item["detail"].strip():
+                raise ValueError(f"missing detail for {key}")
+            ledger[key] = item
+    return list(ledger.values())
+
+
+def invoke(argv, prompt, stdout):
+    with tempfile.TemporaryFile(mode="w+b") as errors:
+        result = subprocess.run(argv, input=prompt, text=True, encoding="utf-8",
+                                stdout=stdout, stderr=errors)
+        if result.returncode:
+            errors.seek(max(0, errors.tell() - 3000))
+            detail = errors.read().decode("utf-8", errors="replace").strip()
+            if result.stdout:
+                try:
+                    envelope = json.loads(result.stdout)
+                except ValueError:
+                    envelope = {}
+                if isinstance(envelope, dict) and isinstance(envelope.get("result"), str):
+                    detail = envelope["result"][:1500] or detail
+            hint = f"Check {argv[0]} login, model availability and permissions."
+            raise ValueError(f"{argv[0]} exited {result.returncode}: {detail or hint}")
+        return result.stdout
+
+
+def call_model(role, data, prompt):
+    settings = data["settings"]
+    if role in {"review", "consult"}:
+        response_schema = REVIEW if role == "review" else CONSULT
+        with tempfile.TemporaryDirectory() as directory:
+            schema = Path(directory) / "schema.json"
+            output = Path(directory) / "review.json"
+            schema.write_text(encode(response_schema), encoding="utf-8")
+            argv = ["codex", "exec", "--skip-git-repo-check", "--model", settings["reviewer"],
+                    "-c", "model_reasoning_effort=" + encode(settings["reviewer_effort"]),
+                    "--output-schema", str(schema), "-o", str(output), "-"]
+            invoke(argv, prompt, subprocess.DEVNULL)
+            reply = read_json(output)
+        object_shape(reply, response_schema)
+        if not reply["feedback"].strip():
+            raise ValueError("empty reviewer feedback")
+    else:
+        argv = ["claude", "-p", "--model", settings["planner"], "--effort",
+                settings["planner_effort"], "--output-format", "json", "--json-schema",
+                encode(DRAFT)]
+        response = json.loads(invoke(argv, prompt, subprocess.PIPE))
+        if not isinstance(response, dict):
+            raise ValueError("Claude returned an invalid response")
+        if response.get("is_error") or response.get("subtype") != "success":
+            raise ValueError(f"Claude did not finish the draft: {str(response.get('result', ''))[:1500]}")
+        reply = response.get("structured_output")
+        object_shape(reply, DRAFT)
+        if any(not question.strip() for question in reply["requests"]):
+            raise ValueError("Claude returned an empty access request")
+        if not reply["plan"].strip() and not reply["requests"]:
+            raise ValueError("Claude returned neither a draft nor a request for input")
+    return reply
+
+
+def current_review(digest, review, author):
+    return digest == review.get("digest") and author.get("message", "") == review.get("author_message", "")
+
+
+def status(run, digest, state):
+    review = state.get("review", {})
+    author = state.get("author", {})
+    findings = review.get("open", [])
+    if author.get("requests"):
+        phase = "needs_input"
+    elif not current_review(digest, review, author):
+        phase = "draft"
+    elif any(f["level"] == "access" for f in findings):
+        phase = "needs_input"
+    elif any(f["level"] in BLOCKING for f in findings):
+        phase = "revise"
+    else:
+        phase = "reviewed"
+    requests = list(author.get("requests", []))
+    if phase == "needs_input":
+        requests.extend(item["detail"] for item in findings if item["level"] == "access")
+    return {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
+            "feedback": review.get("feedback", ""), "requests": requests,
+            "author_message": author.get("message", "")}
+
+
+def finish_draft(run, state, digest):
+    """Complete an interrupted author handoff without paying for another draft."""
+    pending = state.pop("pending_draft")
+    if digest == pending["before"]:
+        if pending["plan"]:
+            save(run / "plan.md", pending["plan"])
+        digest = pending["after"]
+    elif digest != pending["after"]:
+        save(run / "state.json", encode(state))
+        raise ValueError("inputs changed after drafting; retained your edits; request a fresh draft")
+    state["author"] = pending["author"]
+    save(run / "state.json", encode(state))
+    return digest
+
+
+def operate(args):
+    run = args.run.resolve()
+    if run.parent.name != "plans" or run.parent.parent.name != ".shogun" or not (run / "state.json").is_file():
+        raise ValueError("expected a Shogun run directory returned by init")
+    source_paths = [path.absolute() for path in getattr(args, "files", [])]
+    os.chdir(run.parents[2])
+    with (run / ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("another Shogun call is active for this plan") from None
+        if args.command == "source":
+            link_sources(run, source_paths)
+        state = read_json(run / "state.json")
+        data, digest = packet(run)
+        if "pending_draft" in state:
+            finish_draft(run, state, digest)
+            data, digest = packet(run)
+        previous = state.get("review", {})
+        author = state.get("author", {})
+        if args.command in {"source", "status"}:
+            return status(run, digest, state)
+        if args.command == "review":
+            if author.get("requests"):
+                return status(run, digest, state)
+            if not data["documents"]["plan.md"].strip():
+                raise ValueError("write a draft to plan.md before review")
+            if current_review(digest, previous, author):
+                return status(run, digest, state)
+        if args.command == "draft" and author.get("digest") == digest and author.get("review_id") == previous.get("id"):
+            return status(run, digest, state)
+
+        instructions = {"draft": AUTHOR_INSTRUCTIONS, "review": REVIEW_INSTRUCTIONS,
+                        "consult": CONSULT_INSTRUCTIONS}[args.command]
+        exchange = {
+            "current": data, "previous_review": previous,
+            "author_message": author.get("message", ""), "prior_requests": author.get("requests", []),
+        }
+        if args.command == "consult":
+            question = sys.stdin.read().strip()
+            if not question:
+                raise ValueError("provide the research question on stdin")
+            exchange["question"] = question
+        prompt = (instructions + "\nShared files directory: " + str(run)
+                  + "\nEarlier exchanges and plan versions are available under history/ there.\n"
+                  + encode(exchange))
+        history = run / "history"
+        history.mkdir(exist_ok=True)
+        entry = history / f"{args.command}-{fingerprint(prompt)}.json"
+        if entry.exists():
+            reply = read_json(entry)["response"]
+        else:
+            reply = call_model(args.command, data, prompt)
+        if packet(run)[1] != digest:
+            raise ValueError("plan, sources or settings changed during the call; run it again")
+        if args.command == "review":
+            findings = merge_review(previous.get("open", []), reply)
+        if not entry.exists():
+            captured = {"role": args.command, "input_digest": digest,
+                        "plan_at_call": data["documents"]["plan.md"], "response": reply,
+                        "settings": data["settings"], "previous_review_id": previous.get("id")}
+            if args.command == "consult":
+                captured["question"] = exchange["question"]
+            save(entry, encode(captured))
+        if args.command == "consult":
+            return {**reply, "status": "needs_input" if reply["requests"] else "researched",
+                    "evidence": str(entry)}
+        if args.command == "review":
+            state["review"] = {**reply, "open": findings, "digest": digest, "id": uuid4().hex,
+                               "author_message": author.get("message", "")}
+        else:
+            replacement = reply["plan"] if reply["plan"].strip() else ""
+            if replacement:
+                data["documents"]["plan.md"] = replacement
+            after = fingerprint(data)
+            state["pending_draft"] = {
+                "before": digest, "after": after, "plan": replacement,
+                "author": {"digest": after, "review_id": previous.get("id"),
+                           "message": reply["message"], "requests": reply["requests"]},
+            }
+            save(run / "state.json", encode(state))
+            digest = finish_draft(run, state, digest)
+            return status(run, digest, state)
+        save(run / "state.json", encode(state))
+        return status(run, digest, state)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    start = commands.add_parser("init", help="open a plan with the original task from stdin")
+    start.add_argument("--source", type=Path, action="append", default=[], help="local file to track")
+    for key in DEFAULTS:
+        start.add_argument("--" + key.replace("_", "-"))
+    for name, description in [("draft", "use the explicitly selected Claude planner"),
+                              ("review", "send the current draft to the selected Codex reviewer"),
+                              ("consult", "ask Codex a research question from stdin, even before a draft"),
+                              ("status", "check the current plan and read the last exchange")]:
+        cmd = commands.add_parser(name, help=description)
+        cmd.add_argument("run", type=Path)
+    source = commands.add_parser("source", help="track local evidence used in a decision")
+    source.add_argument("run", type=Path)
+    source.add_argument("files", nargs="+", type=Path)
+    args = parser.parse_args()
+    try:
+        result = init(args) if args.command == "init" else operate(args)
+        print(encode(result))
+    except (MissingSource, PermissionError) as error:
+        print(encode({"status": "needs_input", "requests": [str(error)]}))
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"shogun: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
