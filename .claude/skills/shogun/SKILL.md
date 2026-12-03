@@ -1,6 +1,6 @@
 ---
 name: shogun
-description: Creates deeply researched implementation plans in Claude Code with independent Codex Astra review. Use for Shogun, “план вместе с Astra”, “изучи и составь план с Codex”, or when the user asks Claude and Codex to research and refine a plan together.
+description: Creates deeply researched implementation plans in Claude Code with independent Codex Astra review. Use for Shogun, “plan with Astra”, “research this and build a plan with Codex”, or when the user asks Claude and Codex to research and refine a plan together.
 effort: xhigh
 ---
 
