@@ -178,9 +178,13 @@ def packet(run):
     for path in sorted((run / "sources").rglob("*")):
         if path.is_file():
             digest = hashlib.sha256()
-            with path.open("rb") as stream:
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
+            try:
+                with path.open("rb") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(block)
+            except OSError as error:
+                raise InputUnavailable(f"Restore read access to the registered source {path} "
+                                       f"({error.strerror or error})") from None
             sources[str(path.relative_to(run))] = digest.hexdigest()
         elif path.is_symlink():
             raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}")
