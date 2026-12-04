@@ -45,7 +45,7 @@ Astra gives each finding an ID. The finding stays open until Astra closes it. As
 
 | Role | Default model | Default effort | Environment variables |
 | --- | --- | --- | --- |
-| Author | `claude-opus-5-5` | `xhigh` | `SHOGUN_PLANNER`, `SHOGUN_PLANNER_EFFORT` |
+| Author | `claude-opus-5-5` | `high` | `SHOGUN_PLANNER`, `SHOGUN_PLANNER_EFFORT` |
 | Reviewer | `gpt-6.2-astra` | `xhigh` | `SHOGUN_REVIEWER`, `SHOGUN_REVIEWER_EFFORT` |
 
 To override an environment setting, name the model or effort in your request. If the model is unavailable, Shogun asks for access or another model.
