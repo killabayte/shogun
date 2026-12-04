@@ -26,6 +26,8 @@ if "during" in payload:
     Path(payload.pop("during")).write_text("new primary evidence")
 if "delete" in payload:
     Path(payload.pop("delete")).unlink()
+if "lock" in payload:
+    os.chmod(payload.pop("lock"), 0)
 if "replace" in payload:
     target, text = payload.pop("replace")
     Path(target).write_text(text)
@@ -300,6 +302,42 @@ class ShogunTest(unittest.TestCase):
         self.assertIsNone(status["consult"]["current"])
         evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
         self.assertEqual(evidence["response"]["feedback"], "Kept despite the lost context")
+
+    def test_source_read_errors_ask_for_access(self):
+        sys.path.insert(0, str(SKILL))
+        self.addCleanup(sys.path.remove, str(SKILL))
+        import errno
+        from unittest import mock
+        import shogun
+        source = self.run / "sources" / "matrix.txt"
+        source.write_text("version 1")
+        real_open = Path.open
+        def failing_open(path, *args, **kwargs):
+            if path == source:
+                raise OSError(errno.EIO, "Input/output error")
+            return real_open(path, *args, **kwargs)
+        with mock.patch.object(Path, "open", failing_open):
+            with self.assertRaises(shogun.InputUnavailable) as raised:
+                shogun.packet(self.run)
+        self.assertIn(str(source), str(raised.exception))
+        self.assertIn("Input/output error", str(raised.exception))
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
+    def test_consult_answer_is_found_while_a_source_is_unreadable(self):
+        matrix = self.project / "partner matrix.txt"
+        matrix.write_text("version 1")
+        self.cli("source", self.run, matrix)
+        self.addCleanup(matrix.chmod, 0o600)
+        self.reply("codex", feedback="The matrix keeps old clients", requests=[], lock=str(matrix))
+        self.assertTrue(self.cli("consult", self.run, stdin="Read the matrix")["stale_inputs"])
+        status = self.cli("status", self.run)
+        self.assertEqual(status["status"], "needs_input")
+        self.assertIn("Restore read access to the registered source", status["requests"][0])
+        self.assertIn("partner matrix.txt", status["requests"][0])
+        self.assertIsNone(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
+        self.assertEqual(len(self.calls()), 1)
 
     def test_consult_answer_is_found_while_settings_are_invalid(self):
         settings = self.run / "settings.json"
