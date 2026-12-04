@@ -26,6 +26,10 @@ if "during" in payload:
     Path(payload.pop("during")).write_text("new primary evidence")
 if "delete" in payload:
     Path(payload.pop("delete")).unlink()
+if "loop" in payload:
+    link = Path(payload.pop("loop"))
+    link.unlink()
+    link.symlink_to(link.name)
 if "lock" in payload:
     os.chmod(payload.pop("lock"), 0)
 if "replace" in payload:
@@ -302,6 +306,70 @@ class ShogunTest(unittest.TestCase):
         self.assertIsNone(status["consult"]["current"])
         evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
         self.assertEqual(evidence["response"]["feedback"], "Kept despite the lost context")
+
+    def in_process(self, command, question=""):
+        """Run the helper inside the test process, so file-system calls can be patched."""
+        sys.path.insert(0, str(SKILL))
+        self.addCleanup(sys.path.remove, str(SKILL))
+        self.addCleanup(os.chdir, os.getcwd())
+        import argparse
+        import io
+        from unittest import mock
+        import shogun
+        with mock.patch("sys.stdin", io.StringIO(question)):
+            return shogun.operate(argparse.Namespace(command=command, run=self.run))
+
+    def test_a_vanished_nested_source_folder_blocks_review(self):
+        from unittest import mock
+        nested = self.run / "sources" / "exports" / "sources"
+        nested.mkdir(parents=True)
+        (nested / "matrix.txt").write_text("version 1")
+        (self.run / "plan.md").write_text("Draft")
+        real_scandir = os.scandir
+        def vanishing(path):
+            if Path(path) == nested:
+                raise FileNotFoundError(2, "No such file or directory", str(path))
+            return real_scandir(path)
+        with mock.patch("os.scandir", vanishing):
+            result = self.in_process("review")
+        self.assertEqual(result["status"], "needs_input")
+        self.assertIn(f"source folder {nested}", result["requests"][0])
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_a_looping_source_link_asks_for_access(self):
+        matrix = self.project / "partner matrix.txt"
+        matrix.write_text("version 1")
+        self.cli("source", self.run, matrix)
+        (self.run / "plan.md").write_text("Draft")
+        link, = (self.run / "sources").glob("*partner matrix.txt")
+        self.reply("codex", feedback="The matrix keeps old clients", requests=[], loop=str(link))
+        self.assertTrue(self.cli("consult", self.run, stdin="Read the matrix")["stale_inputs"])
+        status = self.cli("status", self.run)
+        self.assertEqual(status["status"], "needs_input")
+        self.assertIn(f"registered source {link}", status["requests"][0])
+        self.assertIsNone(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
+        self.assertEqual(self.review()["status"], "needs_input")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_text_that_is_not_utf8_asks_for_a_repair(self):
+        settings = self.run / "settings.json"
+        broken = settings.read_text().replace('"xhigh"', '"\\ud800"', 1)
+        self.assertIn("\\ud800", broken)
+        self.reply("codex", feedback="Answer before the bad edit", requests=[], replace=[str(settings), broken])
+        self.assertTrue(self.cli("consult", self.run, stdin="Question")["stale_inputs"])
+        status = self.cli("status", self.run)
+        self.assertEqual(status["status"], "needs_input")
+        self.assertIn("not valid UTF-8 text", status["requests"][0])
+        self.assertIsNone(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "Answer before the bad edit")
+        self.assertEqual(len(self.calls()), 1)
+        sys.path.insert(0, str(SKILL))
+        self.addCleanup(sys.path.remove, str(SKILL))
+        import shogun
+        self.assertEqual(shogun.shown("bad \udcff name"), "bad \\udcff name")
 
     def test_source_read_errors_ask_for_access(self):
         sys.path.insert(0, str(SKILL))
