@@ -39,6 +39,12 @@ def fail(message):
     raise Refused(message)
 
 
+def reader_prompt(task_text, plan):
+    """Exactly what the fresh reader receives: the fixed prompt, the task and the plan."""
+    return ((HERE / "fresh-reader.md").read_text(encoding="utf-8")
+            + "\n\n# Task\n\n" + task_text + "\n\n# Plan\n\n" + plan)
+
+
 def sample_tasks(folder):
     names = sorted(path.name for path in folder.iterdir() if (path / "task.md").is_file()) \
         if folder.is_dir() else []
@@ -77,6 +83,9 @@ def load(results, label, tasks):
             fail(f"{label}/{task} has no task_files, so its inputs cannot be checked")
         if hashlib.sha256(record.get("task_text", "").encode("utf-8")).hexdigest() != files.get("task.md"):
             fail(f"{label}/{task}: the recorded task text does not match its task.md hash")
+        reader_input = reader_prompt(record["task_text"], plan).encode("utf-8")
+        if hashlib.sha256(reader_input).hexdigest() != record.get("reader_input_sha256"):
+            fail(f"{label}/{task}: the saved plan is not the one the fresh reader judged")
         runs[task] = (record, plan, fingerprint(path))
     versions = {(record.get("skill") or {}).get("files_sha256") for record, _, _ in runs.values()}
     if len(versions) != 1 or None in versions:

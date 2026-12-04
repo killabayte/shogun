@@ -328,8 +328,8 @@ class EvalKitTest(unittest.TestCase):
         shutil.copyfile(mapping, self.results / "compare-baseline-candidate.v2.mapping.json")
         self.assertIn("belongs to baseline and candidate.v1, not baseline and candidate.v2",
                       self.compare("baseline", "candidate.v2", "--reveal").stderr)
-        plan = self.results / "candidate.v1" / "t1" / "plan.md"
-        plan.write_text(plan.read_text() + " Edited later.")
+        record_file = self.results / "candidate.v1" / "t1" / "record.json"
+        record_file.write_text(record_file.read_text().replace('"valid": true', '"valid": true, "note": "edited later"'))
         self.assertIn("candidate.v1/t1 changed after the sheet was written",
                       self.compare("baseline", "candidate.v1", "--reveal").stderr)
         self.assertIn("--label takes letters", self.runner("../escape", ok=False).stderr)
@@ -391,6 +391,40 @@ class EvalKitTest(unittest.TestCase):
         self.assertEqual([(c["kind"], c["task"]) for c in self.calls()[before:]],
                          [("draft", "TASK-ONE"), ("reader", "TASK-ONE")])
         self.assertFalse((self.results / "candidate" / "t2").exists())
+
+
+    def test_a_swapped_plan_is_refused_before_any_sheet_or_call(self):
+        self.runner("baseline")
+        one, two = (self.results / "baseline" / task / "plan.md" for task in ("t1", "t2"))
+        first, second = one.read_text(), two.read_text()
+        one.write_text(second)
+        two.write_text(first)
+        before = len(self.calls())
+        result = self.runner("candidate", ok=False)
+        self.assertIn("baseline/t1: the saved plan is not the one the fresh reader judged", result.stderr)
+        self.assertEqual(len(self.calls()), before)
+        self.assertFalse((self.results / "candidate").exists())
+        one.write_text(first)
+        two.write_text(second)
+        self.runner("candidate")
+        (self.results / "candidate" / "t2" / "plan.md").write_text(first)
+        self.assertIn("candidate/t2: the saved plan is not the one the fresh reader judged",
+                      self.compare("baseline", "candidate").stderr)
+        self.assertFalse((self.results / "compare-baseline-candidate.md").exists())
+
+    def test_a_task_edit_during_a_candidate_run_does_not_reach_it(self):
+        self.runner("baseline")
+        context = self.tasks / "t2" / "context.md"
+        original = context.read_text()
+        self.env["EVAL_EDIT"] = json.dumps([str(context)])
+        before = len(self.calls())
+        self.runner("candidate")
+        self.assertNotEqual(context.read_text(), original)
+        drafts = [call for call in self.calls()[before:] if call["kind"] == "draft"]
+        exchange = json.loads(drafts[1]["prompt"].rsplit("\n", 1)[-1])
+        self.assertEqual(exchange["current"]["documents"]["context.md"].strip(), original.strip())
+        result = self.compare("baseline", "candidate")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

@@ -71,8 +71,7 @@ def fresh_read(task_text, plan, folder, out, record):
     """Ask a reader with no tools and an empty folder which questions the plan leaves open.
 
     The input hash and the raw response are saved before the response is checked."""
-    prompt = ((HERE / "fresh-reader.md").read_text(encoding="utf-8")
-              + "\n\n# Task\n\n" + task_text + "\n\n# Plan\n\n" + plan)
+    prompt = compare.reader_prompt(task_text, plan)
     record["reader_input_sha256"] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     argv = ["claude", "-p", "--model", SETTINGS["planner"], "--effort", SETTINGS["planner_effort"],
             "--output-format", "json", "--json-schema", json.dumps(READER_SCHEMA),
@@ -193,23 +192,28 @@ def main():
         unknown = set(args.task) - {task.name for task in tasks}
         if unknown:
             refuse(f"unknown task {', '.join(sorted(unknown))}")
-    selected = [task for task in tasks if not args.task or task.name in args.task]
-    if args.label != args.baseline:
-        # The comparator's own checks, so a candidate never pays for calls it cannot compare.
-        try:
-            baseline = compare.load(args.results, args.baseline, [task.name for task in tasks])
-        except compare.Refused as error:
-            refuse(f"record a usable '{args.baseline}' run of the current sample tasks first; "
-                   f"no calls were made. {error}")
-        outdated = [task.name for task in tasks if baseline[task.name][0]["task_files"] != task_files(task)]
-        if outdated:
-            refuse(f"'{args.baseline}' was recorded from other task files ({', '.join(outdated)}); "
-                   "no calls were made")
-    with tempfile.TemporaryDirectory(prefix="shogun-eval-skill-") as temp:
-        # One snapshot of the skill is hashed and used by every task of this run.
-        snapshot = Path(temp) / "skill"
+    chosen = {task.name for task in tasks if not args.task or task.name in args.task}
+    with tempfile.TemporaryDirectory(prefix="shogun-eval-inputs-") as temp:
+        # One snapshot of the sample tasks and of the skill serves every check and every draft of this run.
+        inputs = Path(temp)
+        for task in tasks:
+            shutil.copytree(task, inputs / "tasks" / task.name, ignore=shutil.ignore_patterns("__pycache__"))
+        tasks = [inputs / "tasks" / task.name for task in tasks]
+        selected = [task for task in tasks if task.name in chosen]
+        snapshot = inputs / "skill"
         shutil.copytree(skill, snapshot, ignore=shutil.ignore_patterns("__pycache__"))
         current = revision(snapshot, skill)
+        if args.label != args.baseline:
+            # The comparator's own checks, so a candidate never pays for calls it cannot compare.
+            try:
+                baseline = compare.load(args.results, args.baseline, [task.name for task in tasks])
+            except compare.Refused as error:
+                refuse(f"record a usable '{args.baseline}' run of the current sample tasks first; "
+                       f"no calls were made. {error}")
+            outdated = [task.name for task in tasks if baseline[task.name][0]["task_files"] != task_files(task)]
+            if outdated:
+                refuse(f"'{args.baseline}' was recorded from other task files ({', '.join(outdated)}); "
+                       "no calls were made")
         other = sorted(task.name for task in tasks if task not in selected
                        and (load_record(args.results / args.label / task.name) or {}).get("skill", {})
                        .get("files_sha256", current["files_sha256"]) != current["files_sha256"])
