@@ -322,6 +322,58 @@ class ShogunTest(unittest.TestCase):
         self.assertIn(str(source), str(raised.exception))
         self.assertIn("Input/output error", str(raised.exception))
 
+    def test_consult_answer_is_found_after_a_source_metadata_error(self):
+        sys.path.insert(0, str(SKILL))
+        self.addCleanup(sys.path.remove, str(SKILL))
+        self.addCleanup(os.chdir, os.getcwd())
+        import argparse
+        import errno
+        import io
+        from unittest import mock
+        import shogun
+        source = self.run / "sources" / "matrix.txt"
+        source.write_text("version 1")
+        broken, calls = [], []
+        def answer(role, data, prompt):
+            calls.append(role)
+            broken.append(True)
+            return {"feedback": "The matrix keeps old clients", "requests": []}
+        real_stat = Path.stat
+        def failing_stat(path, *args, **kwargs):
+            if broken and path == source:
+                raise OSError(errno.EIO, "Input/output error")
+            return real_stat(path, *args, **kwargs)
+        def run(command, question=""):
+            with mock.patch("sys.stdin", io.StringIO(question)):
+                return shogun.operate(argparse.Namespace(command=command, run=self.run))
+        with mock.patch.object(shogun, "call_model", answer), mock.patch.object(Path, "stat", failing_stat):
+            self.assertTrue(run("consult", "Read the matrix")["stale_inputs"])
+            status = run("status")
+        self.assertEqual(status["status"], "needs_input")
+        self.assertIn(f"registered source {source}", status["requests"][0])
+        self.assertIsNone(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
+        self.assertEqual(calls, ["consult"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
+    def test_unreadable_source_folder_blocks_review(self):
+        folder = self.run / "sources" / "exports"
+        folder.mkdir()
+        (folder / "matrix.txt").write_text("version 1")
+        (self.run / "plan.md").write_text("Draft")
+        self.addCleanup(folder.chmod, 0o700)
+        self.reply("codex", feedback="The matrix keeps old clients", requests=[], lock=str(folder))
+        self.assertTrue(self.cli("consult", self.run, stdin="Read the exports")["stale_inputs"])
+        status = self.cli("status", self.run)
+        self.assertEqual(status["status"], "needs_input")
+        self.assertIn(f"source folder {folder}", status["requests"][0])
+        self.assertIsNone(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
+        self.assertEqual(self.review()["status"], "needs_input")
+        self.assertEqual(len(self.calls()), 1)
+
     @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
     def test_consult_answer_is_found_while_a_source_is_unreadable(self):
         matrix = self.project / "partner matrix.txt"

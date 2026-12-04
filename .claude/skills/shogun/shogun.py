@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The local handoff between a Claude Code planning session and Codex."""
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -162,6 +164,55 @@ def fingerprint(data):
     return hashlib.sha256(encode(data).encode()).hexdigest()
 
 
+def source_entries(folder):
+    """Every entry under sources/ that is not a real directory, as (path, is_symlink).
+
+    Unlike Path.rglob, an unreadable folder is reported instead of silently skipped.
+    """
+    try:
+        with os.scandir(folder) as listing:
+            entries = sorted(listing, key=lambda entry: entry.name)
+    except FileNotFoundError:
+        if folder.name == "sources":
+            return
+        raise InputUnavailable(f"Restore the source folder {folder}") from None
+    except OSError as error:
+        raise InputUnavailable(f"Restore read access to the source folder {folder} "
+                               f"({error.strerror or error})") from None
+    for entry in entries:
+        path = Path(entry.path)
+        try:
+            folder_entry = entry.is_dir(follow_symlinks=False)
+            link = entry.is_symlink()
+        except OSError as error:
+            raise InputUnavailable(f"Restore read access to the registered source {path} "
+                                   f"({error.strerror or error})") from None
+        if folder_entry:
+            yield from source_entries(path)
+        else:
+            yield path, link
+
+
+def source_digest(path, link):
+    """The SHA-256 of a registered source; None for a non-file entry that is not a link."""
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            if link:
+                raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}")
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    except OSError as error:
+        if link and error.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
+            raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}") from None
+        raise InputUnavailable(f"Restore read access to the registered source {path} "
+                               f"({error.strerror or error})") from None
+
+
 def packet(run):
     try:
         texts = {name: (run / name).read_bytes().decode("utf-8")
@@ -175,19 +226,10 @@ def packet(run):
         raise InputUnavailable("Repair settings.json: it must hold nonblank model and effort strings for "
                                + ", ".join(DEFAULTS))
     sources = {}
-    for path in sorted((run / "sources").rglob("*")):
-        if path.is_file():
-            digest = hashlib.sha256()
-            try:
-                with path.open("rb") as stream:
-                    for block in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(block)
-            except OSError as error:
-                raise InputUnavailable(f"Restore read access to the registered source {path} "
-                                       f"({error.strerror or error})") from None
-            sources[str(path.relative_to(run))] = digest.hexdigest()
-        elif path.is_symlink():
-            raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}")
+    for path, link in source_entries(run / "sources"):
+        digest = source_digest(path, link)
+        if digest is not None:
+            sources[str(path.relative_to(run))] = digest
     data = {"documents": texts, "sources": sources, "settings": settings}
     return data, fingerprint(data)
 
