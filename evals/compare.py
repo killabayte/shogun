@@ -4,7 +4,8 @@
     python3 evals/compare.py BASELINE CANDIDATE           # write the sheet
     python3 evals/compare.py BASELINE CANDIDATE --reveal  # read the verdicts, show the result
 
-Both runs must hold a valid record for every sample task, drafted from the same task files.
+Both runs must hold a valid record and a plan for every sample task, drafted from the same task
+files, each run by one skill version.
 For each task the sheet shows the two plans as X and Y, assigned at random, each with the
 number of questions a fresh reader asked. Which run is X stays in a separate mapping file.
 The user completes the verdict lines at the end of the sheet, one per task: "X better",
@@ -64,7 +65,13 @@ def load(results, label, tasks):
         if not record.get("valid"):
             fail(f"{label}/{task} is invalid ({record.get('reason', 'no reason recorded')}); "
                  "rerun it before comparing")
-        runs[task] = (record, (path / "plan.md").read_text(encoding="utf-8"), fingerprint(path))
+        plan = (path / "plan.md").read_text(encoding="utf-8")
+        if not plan.strip() or not isinstance(record.get("questions"), list):
+            fail(f"{label}/{task} has an empty plan or no questions list; rerun it before comparing")
+        runs[task] = (record, plan, fingerprint(path))
+    versions = {(record.get("skill") or {}).get("files_sha256") for record, _, _ in runs.values()}
+    if len(versions) != 1 or None in versions:
+        fail(f"{label} mixes skill versions across tasks, or does not record one; rerun it under a new label")
     return runs
 
 
@@ -77,6 +84,10 @@ def check_inputs(baseline, candidate, base, cand):
             differ = sorted(name for name in set(ours) | set(theirs) if ours.get(name) != theirs.get(name))
             fail(f"{baseline} and {candidate} drafted {task} from different task files "
                  f"({', '.join(differ)}); rerun one of them")
+        for label, record in ((baseline, base[task][0]), (candidate, cand[task][0])):
+            text = record.get("task_text", "")
+            if hashlib.sha256(text.encode("utf-8")).hexdigest() != record["task_files"].get("task.md"):
+                fail(f"{label}/{task}: the recorded task text does not match its task.md hash")
 
 
 def classify(outcomes):
@@ -183,7 +194,9 @@ def main():
     names = (args.baseline, args.candidate)
     if not all(LABEL.fullmatch(name) for name in names):
         fail("labels are letters, digits, '.', '_' or '-', starting with a letter or digit")
-    if args.baseline == args.candidate:
+    folders = [args.results / name for name in names]
+    if args.baseline.lower() == args.candidate.lower() or (
+            all(folder.exists() for folder in folders) and folders[0].samefile(folders[1])):
         fail("compare two different runs")
     tasks = sample_tasks(args.tasks)
     base, cand = load(args.results, args.baseline, tasks), load(args.results, args.candidate, tasks)

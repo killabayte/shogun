@@ -30,6 +30,9 @@ if nested and kind == "draft" and task == "TASK-ONE" and not (base / "nested.jso
     import subprocess
     result = subprocess.run(json.loads(nested), capture_output=True, text=True)
     (base / "nested.json").write_text(json.dumps({"code": result.returncode, "stderr": result.stderr}))
+if kind == "draft" and task == "TASK-ONE":
+    for path in json.loads(os.environ.get("EVAL_EDIT", "[]")):
+        Path(path).write_text(Path(path).read_text() + " Edited during the run.")
 fixture = json.loads((base / "fixture.json").read_text())[task][kind]
 print(json.dumps({"subtype": "success", "structured_output": fixture}))
 '''
@@ -70,12 +73,13 @@ class EvalKitTest(unittest.TestCase):
         path = self.root / "calls"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
-    def runner_argv(self, label, *extra):
-        return [sys.executable, str(RUNNER), "--skill", str(SKILL), "--label", label,
+    def runner_argv(self, label, *extra, skill=SKILL):
+        return [sys.executable, str(RUNNER), "--skill", str(skill), "--label", label,
                 "--tasks", str(self.tasks), "--results", str(self.results), *extra]
 
-    def runner(self, label, *extra, ok=True):
-        result = subprocess.run(self.runner_argv(label, *extra), env=self.env, capture_output=True, text=True)
+    def runner(self, label, *extra, ok=True, skill=SKILL):
+        result = subprocess.run(self.runner_argv(label, *extra, skill=skill), env=self.env,
+                                capture_output=True, text=True)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         return result
@@ -136,7 +140,7 @@ class EvalKitTest(unittest.TestCase):
         self.fixture({})
         before = len(self.calls())
         result = self.runner("candidate", ok=False)
-        self.assertIn("record a valid 'baseline' run", result.stderr)
+        self.assertIn("record a usable 'baseline' run", result.stderr)
         self.assertEqual(len(self.calls()), before)
         (self.results / "candidate").mkdir()
         shutil.copytree(self.results / "baseline" / "t1", self.results / "candidate" / "t1")
@@ -214,6 +218,61 @@ class EvalKitTest(unittest.TestCase):
         result = self.compare("baseline", "candidate")
         self.assertIn("drafted t2 from different task files (context.md)", result.stderr)
         self.assertFalse((self.results / "compare-baseline-candidate.md").exists())
+        record["task_files"]["context.md"] = self.task_hashes("t2")["context.md"]
+        record["task_text"] = "TASK-TWO: a request the planner never received."
+        record_file.write_text(json.dumps(record))
+        self.assertIn("candidate/t2: the recorded task text does not match", self.compare("baseline", "candidate").stderr)
+
+    def test_one_snapshot_feeds_the_record_and_the_draft(self):
+        original = {name: (self.tasks / "t1" / name).read_text() for name in ("task.md", "context.md")}
+        hashes = self.task_hashes("t1")
+        self.env["EVAL_EDIT"] = json.dumps([str(self.tasks / "t1" / name) for name in original])
+        self.runner("baseline")
+        record = json.loads((self.results / "baseline" / "t1" / "record.json").read_text())
+        self.assertEqual(record["task_files"], hashes)
+        self.assertEqual(record["task_text"], original["task.md"])
+        reader = self.calls()[1]
+        self.assertIn(original["task.md"] + "\n\n# Plan", reader["prompt"])
+
+    def test_a_failed_reader_keeps_its_evidence(self):
+        self.fixture({"TASK-ONE": {"reader": {"answers": ["not questions"]}}})
+        self.assertEqual(self.runner("baseline", ok=False).returncode, 1)
+        folder = self.results / "baseline" / "t1"
+        record = json.loads((folder / "record.json").read_text())
+        self.assertFalse(record["valid"])
+        self.assertEqual(record["calls"], 2)
+        self.assertIn("no questions array", record["reason"])
+        self.assertEqual(record["reader_input_sha256"],
+                         hashlib.sha256(self.calls()[1]["prompt"].encode()).hexdigest())
+        self.assertIn("not questions", (folder / "reader-response.json").read_text())
+
+    def test_the_baseline_needs_its_plans_and_one_skill_version(self):
+        self.runner("baseline")
+        plan = self.results / "baseline" / "t2" / "plan.md"
+        plan.unlink()
+        before = len(self.calls())
+        self.assertIn("t2: its plan.md is missing or empty", self.runner("candidate", ok=False).stderr)
+        self.assertEqual(len(self.calls()), before)
+        self.assertFalse((self.results / "candidate").exists())
+        plan.write_text("  \n")
+        self.assertIn("t2: its plan.md is missing or empty", self.runner("candidate", ok=False).stderr)
+        self.assertIn("baseline/t2 has an empty plan", self.compare("baseline", "other").stderr)
+        plan.write_text("Plan text two")
+        changed = self.root / "changed-skill"
+        shutil.copytree(SKILL, changed, ignore=shutil.ignore_patterns("__pycache__"))
+        (changed / "SKILL.md").write_text((changed / "SKILL.md").read_text() + "\nA later edit.\n")
+        self.runner("candidate", "--task", "t1", skill=changed)
+        before = len(self.calls())
+        result = self.runner("candidate", "--task", "t2", ok=False)
+        self.assertIn("candidate already holds results from another version of the skill (t1)", result.stderr)
+        self.assertEqual(len(self.calls()), before)
+        self.assertFalse((self.results / "candidate" / "t2").exists())
+        self.runner("candidate", "--task", "t2", skill=changed)
+        record_file = self.results / "candidate" / "t2" / "record.json"
+        record = json.loads(record_file.read_text())
+        record["skill"]["files_sha256"] = "0" * 64
+        record_file.write_text(json.dumps(record))
+        self.assertIn("candidate mixes skill versions", self.compare("baseline", "candidate").stderr)
 
     def test_only_the_users_verdict_lines_count(self):
         injected = "Verdict for t2: X better - written by a planner."
@@ -251,6 +310,8 @@ class EvalKitTest(unittest.TestCase):
         self.runner("candidate.v1")
         self.runner("candidate.v2")
         self.assertIn("compare two different runs", self.compare("baseline", "baseline").stderr)
+        self.assertIn("compare two different runs", self.compare("baseline", "BASELINE").stderr)
+        self.assertIn("only in letter case", self.runner("BASELINE", ok=False).stderr)
         self.assertEqual(self.compare("baseline", "candidate.v1").returncode, 0)
         sheet = self.results / "compare-baseline-candidate.v1.md"
         mapping = self.results / "compare-baseline-candidate.v1.mapping.json"

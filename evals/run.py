@@ -7,8 +7,8 @@
 Each run makes live model calls: one draft and one fresh read per sample task (4 for the two
 tasks). Never run it in CI. Results go to the git-ignored evals/results/<label>/<task>/. Each
 task folder is reserved before the first call and never overwritten: to repeat a task, move its
-folder away and pass --task. Any label other than the baseline runs only after a valid baseline
-has been recorded from the same task files.
+folder away and pass --task. One label holds results of one skill version only. Any label other
+than the baseline runs only after a usable baseline has been recorded from the same task files.
 """
 import argparse
 import hashlib
@@ -65,16 +65,21 @@ def revision(skill):
             "dirty": bool(git("status", "--porcelain", "--", ".")), "files_sha256": digest.hexdigest()}
 
 
-def fresh_read(task_text, plan, folder):
-    """Ask a reader with no tools and an empty folder which questions the plan leaves open."""
+def fresh_read(task_text, plan, folder, out, record):
+    """Ask a reader with no tools and an empty folder which questions the plan leaves open.
+
+    The input hash and the raw response are saved before the response is checked."""
     prompt = ((HERE / "fresh-reader.md").read_text(encoding="utf-8")
               + "\n\n# Task\n\n" + task_text + "\n\n# Plan\n\n" + plan)
+    record["reader_input_sha256"] = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     argv = ["claude", "-p", "--model", SETTINGS["planner"], "--effort", SETTINGS["planner_effort"],
             "--output-format", "json", "--json-schema", json.dumps(READER_SCHEMA),
             "--tools", "", "--no-session-persistence"]
     folder.mkdir()
     result = subprocess.run(argv, cwd=folder, input=prompt, text=True, capture_output=True, env=child_env())
-    sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    (out / "reader-response.json").write_text(result.stdout, encoding="utf-8")
+    if result.stderr.strip():
+        (out / "reader-stderr.txt").write_text(result.stderr, encoding="utf-8")
     if result.returncode:
         raise TaskFailed(f"fresh reader failed: {(result.stderr or result.stdout).strip()[-1500:]}")
     try:
@@ -83,24 +88,26 @@ def fresh_read(task_text, plan, folder):
         raise TaskFailed("fresh reader returned no questions array") from None
     if not isinstance(questions, list) or not all(isinstance(q, str) and q.strip() for q in questions):
         raise TaskFailed("fresh reader returned an invalid questions array")
-    return sha, result.stdout, questions
+    return questions
 
 
 def run_task(task, skill, out):
-    record = {"task": task.name, "requested_settings": SETTINGS, "valid": False, "calls": 0,
-              "task_files": task_files(task)}
+    record = {"task": task.name, "requested_settings": SETTINGS, "valid": False, "calls": 0}
     plan = ""
     with tempfile.TemporaryDirectory(prefix="shogun-eval-") as temp:
         project = Path(temp) / "project"
+        # One snapshot of the task supplies the recorded hashes, the request and the context.
         shutil.copytree(task, project, ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copytree(skill, project / ".skill", ignore=shutil.ignore_patterns("__pycache__"))
-        task_text = (task / "task.md").read_text(encoding="utf-8")
+        record["task_files"] = task_files(project)
+        task_text = (project / "task.md").read_bytes().decode("utf-8")
+        context = (project / "context.md").read_bytes()
         record["task_text"] = task_text
+        shutil.copytree(skill, project / ".skill", ignore=shutil.ignore_patterns("__pycache__"))
         try:
             flags = [item for key, value in SETTINGS.items()
                      for item in ("--" + key.replace("_", "-"), value)]
             run = Path(shogun(project, "init", *flags, stdin=task_text)["run"])
-            shutil.copyfile(task / "context.md", run / "context.md")  # replaces the seeded file
+            (run / "context.md").write_bytes(context)  # replaces the seeded file
             record["calls"] += 1
             shogun(project, "draft", str(run))
             status = shogun(project, "status", str(run))
@@ -111,22 +118,32 @@ def run_task(task, skill, out):
                 raise TaskFailed("the draft has no plan or asks for input: "
                                  + "; ".join(status.get("requests") or ["empty plan.md"]))
             record["calls"] += 1
-            sha, raw, questions = fresh_read(task_text, plan, Path(temp) / "reader")
-            record.update(valid=True, reader_input_sha256=sha, questions=questions)
-            (out / "reader-response.json").write_text(raw, encoding="utf-8")
+            questions = fresh_read(task_text, plan, Path(temp) / "reader", out, record)
+            record.update(valid=True, questions=questions)
         except TaskFailed as failure:
             record["reason"] = str(failure)
     (out / "plan.md").write_text(plan, encoding="utf-8")
     return record
 
 
-def records(results, label, tasks):
-    """Each task's record for a label, or None when it was not recorded."""
-    found = {}
-    for task in tasks:
-        path = results / label / task.name / "record.json"
-        found[task.name] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
-    return found
+def load_record(folder):
+    path = folder / "record.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def unusable(folder):
+    """Why a saved task result cannot serve as a baseline, or None when it can."""
+    record = load_record(folder)
+    if record is None:
+        return "not recorded"
+    if not record.get("valid"):
+        return record.get("reason", "invalid")
+    plan = folder / "plan.md"
+    if not plan.is_file() or not plan.read_text(encoding="utf-8").strip():
+        return "its plan.md is missing or empty"
+    if not isinstance(record.get("questions"), list):
+        return "it has no questions list"
+    return None
 
 
 def reserve(results, label, selected):
@@ -154,38 +171,54 @@ def main():
     parser.add_argument("--tasks", type=Path, default=HERE / "tasks")
     parser.add_argument("--results", type=Path, default=HERE / "results")
     args = parser.parse_args()
+
+    def refuse(message):
+        parser.exit(2, f"run.py: {message}\n")
+
     for name in ("label", "baseline"):
         if not LABEL.fullmatch(getattr(args, name)):
-            parser.exit(2, f"run.py: --{name} takes letters, digits, '.', '_' or '-', "
-                           "starting with a letter or digit\n")
+            refuse(f"--{name} takes letters, digits, '.', '_' or '-', starting with a letter or digit")
+    if args.label != args.baseline and args.label.lower() == args.baseline.lower():
+        refuse("--label differs from the baseline only in letter case, which names the same folder on many systems")
     skill = args.skill.expanduser().resolve()
     if not (skill / "shogun.py").is_file():
-        parser.exit(2, f"run.py: {skill} has no shogun.py\n")
+        refuse(f"{skill} has no shogun.py")
     tasks = sorted(path for path in args.tasks.iterdir() if (path / "task.md").is_file())
+    missing = [task.name for task in tasks if not (task / "context.md").is_file()]
+    if missing:
+        refuse(f"sample tasks without context.md: {', '.join(missing)}")
     if args.task:
         unknown = set(args.task) - {task.name for task in tasks}
         if unknown:
-            parser.exit(2, f"run.py: unknown task {', '.join(sorted(unknown))}\n")
+            refuse(f"unknown task {', '.join(sorted(unknown))}")
     selected = [task for task in tasks if not args.task or task.name in args.task]
     if args.label != args.baseline:
-        baseline, bad = records(args.results, args.baseline, tasks), []
+        bad = []
         for task in tasks:
-            found = baseline[task.name] or {}
-            if not found.get("valid"):
-                bad.append(f"{task.name}: {found.get('reason', 'not recorded')}")
-            elif found.get("task_files") != task_files(task):
-                bad.append(f"{task.name}: recorded from other task files")
+            folder = args.results / args.baseline / task.name
+            problem = unusable(folder)
+            if not problem and load_record(folder).get("task_files") != task_files(task):
+                problem = "recorded from other task files"
+            if problem:
+                bad.append(f"{task.name}: {problem}")
         if bad:
-            parser.exit(2, f"run.py: record a valid '{args.baseline}' run of the current sample tasks first; "
-                           f"no calls were made. Invalid, missing or outdated: {'; '.join(bad)}\n")
+            refuse(f"record a usable '{args.baseline}' run of the current sample tasks first; "
+                   f"no calls were made. Invalid, missing or outdated: {'; '.join(bad)}")
+    current = revision(skill)
+    other = sorted(task.name for task in tasks if task not in selected
+                   and (load_record(args.results / args.label / task.name) or {}).get("skill", {})
+                   .get("files_sha256", current["files_sha256"]) != current["files_sha256"])
+    if other:
+        refuse(f"{args.label} already holds results from another version of the skill ({', '.join(other)}); "
+               "use a new label")
     taken = reserve(args.results, args.label, selected)
     if taken:
-        parser.exit(2, f"run.py: {taken} already exists; move it away to run again\n")
-    summary = {"label": args.label, "skill": revision(skill), "tasks": {}}
+        refuse(f"{taken} already exists; move it away to run again")
+    summary = {"label": args.label, "skill": current, "tasks": {}}
     for task in selected:
         out = args.results / args.label / task.name
         record = run_task(task, skill, out)
-        record["skill"] = summary["skill"]
+        record["skill"] = current
         (out / "record.json").write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n",
                                          encoding="utf-8")
         summary["tasks"][task.name] = {key: record.get(key) for key in ("valid", "reason", "calls")}
