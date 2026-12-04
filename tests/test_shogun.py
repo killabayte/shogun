@@ -672,6 +672,8 @@ class ShogunTest(unittest.TestCase):
 
     def test_progress_before_any_call(self):
         self.assertEqual(self.cli("progress", self.run), {"status": "no_calls"})
+        typo = self.run.parent / "no-such-run"
+        self.assertIn("expected a Shogun run directory", self.cli("progress", typo, ok=False))
 
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:
