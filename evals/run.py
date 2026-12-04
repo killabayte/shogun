@@ -5,15 +5,17 @@
     make eval SKILL=SKILL_FOLDER LABEL=NAME
 
 Each run makes live model calls: one draft and one fresh read per sample task (4 for the two
-tasks). Never run it in CI. Results go to the git-ignored evals/results/<label>/<task>/ and are
-never overwritten: to repeat one task, move its folder away and pass --task. Any label other than
-the baseline runs only after a valid baseline has been recorded.
+tasks). Never run it in CI. Results go to the git-ignored evals/results/<label>/<task>/. Each
+task folder is reserved before the first call and never overwritten: to repeat a task, move its
+folder away and pass --task. Any label other than the baseline runs only after a valid baseline
+has been recorded from the same task files.
 """
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +24,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 SETTINGS = {"planner": "claude-opus-5-5", "planner_effort": "xhigh",
             "reviewer": "gpt-6.2-astra", "reviewer_effort": "xhigh"}
+LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 READER_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["questions"],
                  "properties": {"questions": {"type": "array", "items": {"type": "string"}}}}
 
@@ -42,6 +45,12 @@ def shogun(project, *args, stdin=None):
     if result.returncode:
         raise TaskFailed(f"shogun {args[0]} failed: {result.stderr.strip()[-1500:]}")
     return json.loads(result.stdout)
+
+
+def task_files(task):
+    """SHA-256 of every file the drafter receives from a sample task."""
+    return {path.relative_to(task).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(task.rglob("*")) if path.is_file() and "__pycache__" not in path.parts}
 
 
 def revision(skill):
@@ -78,11 +87,12 @@ def fresh_read(task_text, plan, folder):
 
 
 def run_task(task, skill, out):
-    record = {"task": task.name, "requested_settings": SETTINGS, "valid": False, "calls": 0}
+    record = {"task": task.name, "requested_settings": SETTINGS, "valid": False, "calls": 0,
+              "task_files": task_files(task)}
     plan = ""
     with tempfile.TemporaryDirectory(prefix="shogun-eval-") as temp:
         project = Path(temp) / "project"
-        shutil.copytree(task, project)
+        shutil.copytree(task, project, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(skill, project / ".skill", ignore=shutil.ignore_patterns("__pycache__"))
         task_text = (task / "task.md").read_text(encoding="utf-8")
         record["task_text"] = task_text
@@ -103,11 +113,9 @@ def run_task(task, skill, out):
             record["calls"] += 1
             sha, raw, questions = fresh_read(task_text, plan, Path(temp) / "reader")
             record.update(valid=True, reader_input_sha256=sha, questions=questions)
-            out.mkdir(parents=True, exist_ok=True)
             (out / "reader-response.json").write_text(raw, encoding="utf-8")
         except TaskFailed as failure:
             record["reason"] = str(failure)
-    out.mkdir(parents=True, exist_ok=True)
     (out / "plan.md").write_text(plan, encoding="utf-8")
     return record
 
@@ -121,6 +129,22 @@ def records(results, label, tasks):
     return found
 
 
+def reserve(results, label, selected):
+    """Create each selected task's result folder before any call, so no other run writes there."""
+    (results / label).mkdir(parents=True, exist_ok=True)
+    reserved = []
+    for task in selected:
+        out = results / label / task.name
+        try:
+            out.mkdir()
+        except FileExistsError:
+            for folder in reserved:
+                folder.rmdir()
+            return out
+        reserved.append(out)
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--skill", type=Path, required=True, help="the Shogun skill folder to test")
@@ -130,6 +154,10 @@ def main():
     parser.add_argument("--tasks", type=Path, default=HERE / "tasks")
     parser.add_argument("--results", type=Path, default=HERE / "results")
     args = parser.parse_args()
+    for name in ("label", "baseline"):
+        if not LABEL.fullmatch(getattr(args, name)):
+            parser.exit(2, f"run.py: --{name} takes letters, digits, '.', '_' or '-', "
+                           "starting with a letter or digit\n")
     skill = args.skill.expanduser().resolve()
     if not (skill / "shogun.py").is_file():
         parser.exit(2, f"run.py: {skill} has no shogun.py\n")
@@ -139,17 +167,20 @@ def main():
         if unknown:
             parser.exit(2, f"run.py: unknown task {', '.join(sorted(unknown))}\n")
     selected = [task for task in tasks if not args.task or task.name in args.task]
-    existing = [str(args.results / args.label / task.name) for task in selected
-                if (args.results / args.label / task.name).exists()]
-    if existing:
-        parser.exit(2, f"run.py: {', '.join(existing)} already exists; move it away to run again\n")
     if args.label != args.baseline:
-        baseline = records(args.results, args.baseline, tasks)
-        bad = [f"{name}: {(found or {}).get('reason', 'not recorded')}"
-               for name, found in baseline.items() if not (found or {}).get("valid")]
+        baseline, bad = records(args.results, args.baseline, tasks), []
+        for task in tasks:
+            found = baseline[task.name] or {}
+            if not found.get("valid"):
+                bad.append(f"{task.name}: {found.get('reason', 'not recorded')}")
+            elif found.get("task_files") != task_files(task):
+                bad.append(f"{task.name}: recorded from other task files")
         if bad:
-            parser.exit(2, f"run.py: record a valid '{args.baseline}' run first, no calls were made. "
-                           f"Invalid or missing: {'; '.join(bad)}\n")
+            parser.exit(2, f"run.py: record a valid '{args.baseline}' run of the current sample tasks first; "
+                           f"no calls were made. Invalid, missing or outdated: {'; '.join(bad)}\n")
+    taken = reserve(args.results, args.label, selected)
+    if taken:
+        parser.exit(2, f"run.py: {taken} already exists; move it away to run again\n")
     summary = {"label": args.label, "skill": revision(skill), "tasks": {}}
     for task in selected:
         out = args.results / args.label / task.name
