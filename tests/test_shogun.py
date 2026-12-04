@@ -112,7 +112,9 @@ class ShogunTest(unittest.TestCase):
             self.assertIn("RFC notes.md", prompt)
             self.assertNotIn("--ignore-user-config", argv)
             self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
+            self.assertIn("A plan is the set of decisions an executor cannot make alone.", prompt)
             if role == "codex":
+                self.assertIn("Unlikely misuse that the plan's non-goals leave out is low at most.", prompt)
                 self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
                 self.assertIn("--json", argv)
                 self.assertIn("requested-reviewer", argv)
