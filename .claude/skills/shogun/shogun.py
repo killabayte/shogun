@@ -9,7 +9,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 from uuid import uuid4
 
 
@@ -171,9 +170,10 @@ def packet(run):
     except (OSError, ValueError) as error:
         raise InputUnavailable(f"Restore the run file that cannot be read ({error}); "
                                "task.md, context.md, plan.md and settings.json must be UTF-8") from None
-    if set(settings) != set(DEFAULTS) or not all(isinstance(s, str) and s.strip()
-                                                 for s in settings.values()):
-        raise ValueError("settings.json must contain model and effort strings for both roles")
+    if not isinstance(settings, dict) or set(settings) != set(DEFAULTS) or not all(
+            isinstance(s, str) and s.strip() for s in settings.values()):
+        raise InputUnavailable("Repair settings.json: it must hold nonblank model and effort strings for "
+                               + ", ".join(DEFAULTS))
     sources = {}
     for path in sorted((run / "sources").rglob("*")):
         if path.is_file():
@@ -273,26 +273,32 @@ def current_review(digest, review, author):
     return digest == review.get("digest") and author.get("message", "") == review.get("author_message", "")
 
 
-def consult_view(run, state, digest):
-    """The last research answer, and whether it was given for the current inputs.
-
-    state.json names the answer the author last asked for. A consult archive written after it
-    (an interruption before state.json was saved) is newer and takes its place.
-    """
-    consult = state.get("consult")
-    newest = None
+def consult_archives(run):
+    """Readable consult archives that carry a sequence number, as (sequence, path, entry)."""
     for path in (run / "history").glob("consult-*.json"):
         try:
             entry = read_json(path)
-            stamp, requests = entry["archived_at"], entry["response"]["requests"]
+            sequence = entry["sequence"]
+            entry["response"]["requests"], entry["input_digest"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if isinstance(stamp, int) and (newest is None or stamp > newest[0]):
-            newest = (stamp, {"question": entry.get("question", ""), "requests": requests,
-                              "evidence": str(path), "input_digest": entry["input_digest"],
-                              "recorded_at": stamp})
-    if newest and (not consult or newest[0] > consult.get("recorded_at", 0)):
-        consult = newest[1]
+        if isinstance(sequence, int) and not isinstance(sequence, bool):
+            yield sequence, path, entry
+
+
+def consult_view(run, state, digest):
+    """The last research answer, and whether it was given for the current inputs.
+
+    Consults are numbered per run under the run lock. state.json names the answer the author
+    last asked for; an archive with a higher number was written after it (an interruption
+    before state.json was saved) and takes its place.
+    """
+    consult = state.get("consult")
+    newest = max(consult_archives(run), key=lambda item: item[0], default=None)
+    if newest and (not consult or newest[0] > consult.get("sequence", 0)):
+        sequence, path, entry = newest
+        consult = {"question": entry.get("question", ""), "requests": entry["response"]["requests"],
+                   "evidence": str(path), "input_digest": entry["input_digest"], "sequence": sequence}
     if not consult:
         return None
     return {**consult, "current": None if digest is None else consult["input_digest"] == digest}
@@ -328,12 +334,14 @@ def finish_consult(run, state, entry, captured, fresh, digest):
     """Keep a paid research answer even when the run changed while it was being prepared."""
     reply = captured["response"]
     check_requests(reply)
+    # Numbered under the run lock, so the order survives clock changes and interruptions.
+    sequence = 1 + max([state.get("consult", {}).get("sequence", 0)]
+                       + [number for number, _, _ in consult_archives(run)])
     if fresh:
-        captured["archived_at"] = time.time_ns()
+        captured["sequence"] = sequence
         save(entry, encode(captured))
     state["consult"] = {"question": captured.get("question", ""), "requests": reply["requests"],
-                        "evidence": str(entry), "input_digest": digest,
-                        "recorded_at": time.time_ns()}
+                        "evidence": str(entry), "input_digest": digest, "sequence": sequence}
     save(run / "state.json", encode(state))
     try:
         now = packet(run)[1]
