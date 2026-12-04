@@ -56,6 +56,15 @@ The reviewed plan is in **`.shogun/plans/<id>/plan.md`**. Give Claude the run di
 
 The directory contains the task, your answers, source copies and review status. The `history/` directory contains earlier drafts and reviews. Changes to the task, plan, context, model settings or a registered source require another review. For a live document, record its version or save a copy. Update that record when the document changes.
 
+## Safety, cost and recovery
+
+- **Read-only reviewer shell.** Shogun runs Codex with `--sandbox read-only`, so Astra's shell commands cannot change files. MCP tools and connectors configured in Codex keep their own permissions; the prompts still tell Astra to leave files and external systems untouched.
+- **Web search** depends on your Codex installation and its settings.
+- **Registered sources are live files.** Shogun fingerprints each registered source. If a source changes, the plan needs another review. If it becomes unreadable, Shogun asks you to restore it.
+- **Progress and cost.** Astra's calls stream metadata to `history/<role>-<id>.progress.jsonl`: the time, event type and item type of each event, never commands, file contents or message text. While a call runs, `shogun.py progress RUN` shows its elapsed time, completed tool actions and time since the last event. Each new history entry records `elapsed_seconds`, `prompt_bytes` and `tool_actions` (`null` for drafts, which have no event stream).
+- **Upgrades.** A `reviewed` run stays `reviewed` after you upgrade Shogun. New prompts and rules apply the next time the run's inputs change and it is reviewed again.
+- **Recovery.** After an interrupted call, run the same command again. If the answer was archived, Shogun replays it without a new provider call, and a replayed review keeps its review ID. A consult answer is archived even if the run changed during the call, and `status` shows the latest one. A run without `state.json` is not supported.
+
 ## Development
 
 - Run `make test` to test both roles with simulated model responses.
