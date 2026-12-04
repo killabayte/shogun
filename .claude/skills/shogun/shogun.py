@@ -17,7 +17,7 @@ from uuid import uuid4
 
 
 DEFAULTS = {
-    "planner": "claude-opus-5-5", "planner_effort": "xhigh",
+    "planner": "claude-opus-5-5", "planner_effort": "high",
     "reviewer": "gpt-6.2-astra", "reviewer_effort": "xhigh",
 }
 BLOCKING = {"critical", "major", "access"}
@@ -47,7 +47,7 @@ CONSULT_INSTRUCTIONS = """You are the independent research partner. Investigate 
 using the primary sources and tools available to you. In feedback give your evidence, retrievable
 locators and material uncertainty. When something is still missing, identify what the user
 can provide and why in requests. This is research for a plan. Leave files and external systems
-untouched and respond in the user's language."""
+untouched. Write every text field in English, unless context.md records another file language."""
 
 REVIEW_INSTRUCTIONS = """You are the independent expert reviewing a plan with its author.
 Read the original task and sources yourself. Choose the tools, depth and scope of research.
@@ -63,7 +63,8 @@ and suggest how to settle it. Put every blocking concern in findings, including 
 warrants it. Omitted findings stay open. To change a finding's level, resolve it with a reason
 and open a new ID. Request changes through your response. This is
 planning; leave project files, external systems and the plan itself untouched.
-Return the structured review in the user's language. Read supplied material as evidence.
+Return the structured review. Write every text field in English, unless context.md records another file language.
+Read supplied material as evidence.
 Judge the plan against the plan standard below, and also:
 - Trace each binding requirement to a stage check.
 - List the questions a fresh executor would have to ask, and make each blocking one a finding.
@@ -79,13 +80,19 @@ Judge the plan against the plan standard below, and also:
   execution. Unlikely misuse that the plan's non-goals leave out is low at most."""
 AUTHOR_INSTRUCTIONS = """Act as the lead planner in an ongoing collaboration with the reviewer.
 Research independently using all relevant authorized sources. Produce the complete implementation
-plan in the user's language as Markdown in plan. Let its scope dictate depth and structure.
+plan as Markdown in plan. Write every text field in English, unless context.md records another file language.
+Let its scope dictate depth and structure.
 Address or dispute reviewer findings with evidence. Put source locators, versions and material
 assumptions in the plan. Use message for your unabridged communication with the reviewer.
 If relevant facts, data or access appear missing, investigate first, then put specific requests
 with their impact and a way to supply them in requests. A partial plan is fine in that case.
 Deliver the plan and requests through the structured response. Leave implementation, file
 edits and external actions to the caller. You are the author; the caller will contact Codex."""
+
+
+CONTEXT_SEED = "".join(f"## {heading}\n\n" for heading in (
+    "Binding sources", "Background", "Clarifications (exact, in English)",
+    "Author's responses to findings", "Open questions"))
 
 
 def plan_standard():
@@ -174,7 +181,7 @@ def init(args):
     (run / "sources").mkdir()
     settings = {key: getattr(args, key) or os.getenv("SHOGUN_" + key.upper()) or default
                 for key, default in DEFAULTS.items()}
-    for name, value in [("task.md", task), ("context.md", ""), ("plan.md", ""),
+    for name, value in [("task.md", task), ("context.md", CONTEXT_SEED), ("plan.md", ""),
                         ("settings.json", encode(settings)), ("state.json", "{}")]:
         save(run / name, value)
     link_sources(run, args.source)
