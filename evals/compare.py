@@ -4,38 +4,79 @@
     python3 evals/compare.py BASELINE CANDIDATE           # write the sheet
     python3 evals/compare.py BASELINE CANDIDATE --reveal  # read the verdicts, show the result
 
+Both runs must hold a valid record for every sample task, drafted from the same task files.
 For each task the sheet shows the two plans as X and Y, assigned at random, each with the
 number of questions a fresh reader asked. Which run is X stays in a separate mapping file.
-The user completes each task's verdict line with "X better", "Y better" or "same", followed by
-one sentence. The result is:
+The user completes the verdict lines at the end of the sheet, one per task: "X better",
+"Y better" or "same", followed by one sentence. Only the lines below the sheet's verdict
+marker are read. The result is:
 
     pass           the candidate is better on at least one task and no worse on the other
-    user decision  both tasks are "same"; the user decides (question counts are information only)
-    fail           the baseline is better on either task
+    user decision  every task is "same"; the user decides (question counts are information only)
+    fail           the baseline is better on any task
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import random
 import re
+import secrets
 import sys
 
 HERE = Path(__file__).resolve().parent
-CHOICES = ("X better", "Y better", "same")
+LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+VERDICT_LINE = re.compile(r"Verdict for ([^:]+):(.*)")
+CHOICE = re.compile(r"(X better|Y better|same)\b(.*)", re.IGNORECASE)
 
 
-def load(results, label):
+def fail(message):
+    sys.exit(f"compare.py: {message}")
+
+
+def sample_tasks(folder):
+    names = sorted(path.name for path in folder.iterdir() if (path / "task.md").is_file()) \
+        if folder.is_dir() else []
+    if not names:
+        fail(f"no sample tasks in {folder}")
+    return names
+
+
+def fingerprint(folder):
+    """Identifies a task's saved result, so a sheet is only revealed against the runs it showed."""
+    digest = hashlib.sha256()
+    for name in ("record.json", "plan.md"):
+        digest.update(name.encode() + b"\0" + (folder / name).read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def load(results, label, tasks):
     folder = results / label
-    if not folder.is_dir():
-        sys.exit(f"compare.py: no results for '{label}' in {results}")
+    extra = sorted({path.parent.name for path in folder.glob("*/record.json")} - set(tasks))
+    if extra:
+        fail(f"{label} has results for tasks that are not sample tasks: {', '.join(extra)}")
     runs = {}
-    for record_file in sorted(folder.glob("*/record.json")):
-        record = json.loads(record_file.read_text(encoding="utf-8"))
+    for task in tasks:
+        path = folder / task
+        if not ((path / "record.json").is_file() and (path / "plan.md").is_file()):
+            fail(f"{label}/{task} is not recorded; run it before comparing")
+        record = json.loads((path / "record.json").read_text(encoding="utf-8"))
         if not record.get("valid"):
-            sys.exit(f"compare.py: {label}/{record_file.parent.name} is invalid "
-                     f"({record.get('reason', 'no reason recorded')}); rerun it before comparing")
-        runs[record_file.parent.name] = (record, (record_file.parent / "plan.md").read_text(encoding="utf-8"))
+            fail(f"{label}/{task} is invalid ({record.get('reason', 'no reason recorded')}); "
+                 "rerun it before comparing")
+        runs[task] = (record, (path / "plan.md").read_text(encoding="utf-8"), fingerprint(path))
     return runs
+
+
+def check_inputs(baseline, candidate, base, cand):
+    for task in base:
+        ours, theirs = base[task][0].get("task_files"), cand[task][0].get("task_files")
+        if not ours or not theirs:
+            fail(f"{task}: a record has no task_files, so its inputs cannot be checked")
+        if ours != theirs:
+            differ = sorted(name for name in set(ours) | set(theirs) if ours.get(name) != theirs.get(name))
+            fail(f"{baseline} and {candidate} drafted {task} from different task files "
+                 f"({', '.join(differ)}); rerun one of them")
 
 
 def classify(outcomes):
@@ -47,47 +88,87 @@ def classify(outcomes):
     return "user decision"
 
 
-def write_sheet(baseline, candidate, tasks, sheet, mapping_file):
-    mapping, parts = {}, ["# Blind comparison\n",
-                          "For each task, read the task and both plans. Then complete the task's verdict line "
-                          "with `X better`, `Y better` or `same`, followed by one sentence. Which run wrote "
-                          "which plan is hidden. The fresh reader's question count is information only.\n"]
-    for task in tasks:
-        labels = [baseline, candidate]
-        random.SystemRandom().shuffle(labels)
-        mapping[task] = {"X": labels[0], "Y": labels[1]}
-        runs = {baseline: tasks[task][0], candidate: tasks[task][1]}
-        parts.append(f"\n---\n\n## Task {task}\n\n{runs[baseline][0].get('task_text', '')}")
-        for letter, label in zip("XY", labels):
-            record, plan = runs[label]
-            parts.append(f"\n---\n\n### Plan {letter} (the fresh reader asked {len(record['questions'])} "
-                         f"questions)\n\n{plan.strip()}\n")
-        parts.append(f"\n---\n\nVerdict for {task}: \n")
-    sheet.write_text("".join(parts), encoding="utf-8")
-    mapping_file.write_text(json.dumps({"baseline": baseline, "candidate": candidate, "tasks": mapping},
-                                       indent=2) + "\n", encoding="utf-8")
+def write_sheet(names, base, cand, sheet, mapping_file):
+    nonce = secrets.token_hex(16)
+    mapping = {"baseline": names[0], "candidate": names[1], "nonce": nonce, "tasks": {},
+               "records": {"baseline": {}, "candidate": {}}}
+    parts = ["# Blind comparison\n\n",
+             "Read each task and its two plans. Which run wrote which plan is hidden. The fresh "
+             "reader's question count is information only. Record your verdicts at the end of this file.\n"]
+    for task in base:
+        roles = ["baseline", "candidate"]
+        random.SystemRandom().shuffle(roles)
+        runs = {"baseline": base[task], "candidate": cand[task]}
+        mapping["tasks"][task] = {letter: names[0 if role == "baseline" else 1]
+                                  for letter, role in zip("XY", roles)}
+        for role in ("baseline", "candidate"):
+            mapping["records"][role][task] = runs[role][2]
+        parts.append(f"\n---\n\n## Task {task}\n\n{base[task][0].get('task_text', '').strip()}\n")
+        for letter, role in zip("XY", roles):
+            record, plan, _ = runs[role]
+            parts.append(f"\n---\n\n### Plan {letter} for {task} (the fresh reader asked "
+                         f"{len(record['questions'])} questions)\n\n{plan.strip()}\n")
+    parts.append("\n---\n\n## Your verdicts\n\nComplete each line with `X better`, `Y better` or `same`, "
+                 "then one sentence that explains it. Only the lines below the marker are read.\n\n"
+                 f"<!-- verdicts {nonce} -->\n")
+    parts.extend(f"Verdict for {task}: \n" for task in base)
+    try:
+        with mapping_file.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(mapping, indent=2) + "\n")
+        with sheet.open("x", encoding="utf-8") as handle:
+            handle.write("".join(parts))
+    except FileExistsError as error:
+        fail(f"{error.filename} already exists; judge the sheet, or remove the sheet and its mapping to start over")
 
 
-def reveal(sheet, mapping_file, tasks):
-    mapping = json.loads(mapping_file.read_text(encoding="utf-8"))
-    text = sheet.read_text(encoding="utf-8")
-    lines, outcomes = [], []
-    for task in mapping["tasks"]:
-        found = re.findall(rf"^Verdict for {re.escape(task)}:[ \t]*(X better|Y better|same)\b(.*)$",
-                           text, flags=re.MULTILINE | re.IGNORECASE)
+def read_verdicts(text, nonce, tasks):
+    marker = f"<!-- verdicts {nonce} -->"
+    if text.count(marker) != 1:
+        fail("the verdict marker at the end of the sheet is missing or repeated; restore it")
+    answers = {}
+    for line in text.split(marker, 1)[1].splitlines():
+        found = VERDICT_LINE.fullmatch(line.strip())
         if not found:
-            sys.exit(f"compare.py: complete the verdict line for {task} with X better, Y better or same")
-        choice, sentence = found[-1][0].lower(), found[-1][1].strip(" -—:")
+            continue
+        task = found.group(1).strip()
+        if task not in tasks:
+            fail(f"a verdict line names {task}, which is not on this sheet")
+        if task in answers:
+            fail(f"more than one verdict line for {task}")
+        answers[task] = found.group(2).strip()
+    chosen = {}
+    for task in tasks:
+        found = CHOICE.fullmatch(answers.get(task, ""))
+        reason = found.group(2).strip(" \t-—:.,;") if found else ""
+        if not reason:
+            fail(f"complete the verdict line for {task}: X better, Y better or same, then one sentence")
+        chosen[task] = (found.group(1).lower(), reason)
+    return chosen
+
+
+def reveal(names, base, cand, tasks, sheet, mapping_file):
+    mapping = json.loads(mapping_file.read_text(encoding="utf-8"))
+    if (mapping.get("baseline"), mapping.get("candidate")) != names:
+        fail(f"{mapping_file} belongs to {mapping.get('baseline')} and {mapping.get('candidate')}, "
+             f"not {names[0]} and {names[1]}")
+    if sorted(mapping.get("tasks", {})) != tasks:
+        fail("the sheet covers other tasks than the current sample tasks; write a new sheet")
+    for role, runs in (("baseline", base), ("candidate", cand)):
+        for task in tasks:
+            if mapping["records"][role].get(task) != runs[task][2]:
+                fail(f"{names[0 if role == 'baseline' else 1]}/{task} changed after the sheet was written; "
+                     "remove the sheet and its mapping and write a new one")
+    chosen = read_verdicts(sheet.read_text(encoding="utf-8"), mapping["nonce"], tasks)
+    lines, outcomes = [], []
+    for task in tasks:
+        choice, reason = chosen[task]
         letters = mapping["tasks"][task]
         winner = letters["X"] if choice == "x better" else letters["Y"] if choice == "y better" else None
-        outcome = ("same" if winner is None else
-                   "candidate" if winner == mapping["candidate"] else "baseline")
+        outcome = "same" if winner is None else "candidate" if winner == names[1] else "baseline"
         outcomes.append(outcome)
-        counts = {label: len(tasks[task][index][0]["questions"])
-                  for index, label in enumerate((mapping["baseline"], mapping["candidate"]))}
-        lines.append(f"{task}: X = {letters['X']}, Y = {letters['Y']}; verdict {choice} -> {outcome}"
-                     f"{' (' + sentence + ')' if sentence else ''}; fresh-reader questions "
-                     + ", ".join(f"{label} {count}" for label, count in counts.items()))
+        lines.append(f"{task}: X = {letters['X']}, Y = {letters['Y']}; verdict {choice} -> {outcome} "
+                     f"({reason}); fresh-reader questions {names[0]} {len(base[task][0]['questions'])}, "
+                     f"{names[1]} {len(cand[task][0]['questions'])}")
     return lines, classify(outcomes)
 
 
@@ -96,23 +177,28 @@ def main():
     parser.add_argument("baseline")
     parser.add_argument("candidate")
     parser.add_argument("--reveal", action="store_true", help="read the verdicts and print the result")
+    parser.add_argument("--tasks", type=Path, default=HERE / "tasks")
     parser.add_argument("--results", type=Path, default=HERE / "results")
     args = parser.parse_args()
-    base, cand = load(args.results, args.baseline), load(args.results, args.candidate)
-    if set(base) != set(cand) or not base:
-        sys.exit(f"compare.py: the runs cover different tasks: {sorted(base)} and {sorted(cand)}")
-    tasks = {name: (base[name], cand[name]) for name in sorted(base)}
-    stem = args.results / f"compare-{args.baseline}-{args.candidate}"
-    sheet, mapping_file = stem.with_suffix(".md"), stem.with_suffix(".mapping.json")
+    names = (args.baseline, args.candidate)
+    if not all(LABEL.fullmatch(name) for name in names):
+        fail("labels are letters, digits, '.', '_' or '-', starting with a letter or digit")
+    if args.baseline == args.candidate:
+        fail("compare two different runs")
+    tasks = sample_tasks(args.tasks)
+    base, cand = load(args.results, args.baseline, tasks), load(args.results, args.candidate, tasks)
+    check_inputs(args.baseline, args.candidate, base, cand)
+    name = f"compare-{args.baseline}-{args.candidate}"
+    sheet, mapping_file = args.results / f"{name}.md", args.results / f"{name}.mapping.json"
     if args.reveal:
         if not (sheet.is_file() and mapping_file.is_file()):
-            sys.exit(f"compare.py: write the sheet first: python3 evals/compare.py {args.baseline} {args.candidate}")
-        lines, result = reveal(sheet, mapping_file, tasks)
+            fail(f"write the sheet first: python3 evals/compare.py {args.baseline} {args.candidate}")
+        lines, result = reveal(names, base, cand, tasks, sheet, mapping_file)
         print("\n".join(lines + [f"Result: {result}"]))
         return
-    if sheet.exists():
-        sys.exit(f"compare.py: {sheet} already exists; judge it, or remove it and its mapping to start over")
-    write_sheet(args.baseline, args.candidate, tasks, sheet, mapping_file)
+    if sheet.exists() or mapping_file.exists():
+        fail(f"{sheet.name} or its mapping already exists; judge the sheet, or remove both to start over")
+    write_sheet(names, base, cand, sheet, mapping_file)
     print(f"Sheet: {sheet}\nMapping (do not open before judging): {mapping_file}")
 
 
