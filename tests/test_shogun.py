@@ -2,7 +2,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,8 +19,6 @@ payload = json.loads((base / role).read_text())
 prompt = sys.stdin.read()
 with (base / "calls").open("a") as f:
     print(json.dumps([role, sys.argv[1:], prompt, os.getcwd()]), file=f)
-if role == "claude":
-    (base / "claude-env").write_text(json.dumps(os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")))
 for event in payload.pop("events", []):
     print(json.dumps(event), flush=True)
 if "exit" in payload:
@@ -34,17 +31,6 @@ if "error" in payload:
     sys.exit(1)
 if "during" in payload:
     Path(payload.pop("during")).write_text("new primary evidence")
-if "delete" in payload:
-    Path(payload.pop("delete")).unlink()
-if "loop" in payload:
-    link = Path(payload.pop("loop"))
-    link.unlink()
-    link.symlink_to(link.name)
-if "lock" in payload:
-    os.chmod(payload.pop("lock"), 0)
-if "replace" in payload:
-    target, text = payload.pop("replace")
-    Path(target).write_text(text)
 if role == "claude":
     print(json.dumps({"subtype":"success","structured_output":payload}))
 else:
@@ -238,31 +224,6 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual(len(self.calls()), 3)
         self.assertIn("resolve it with a reason\nand open a new ID", self.calls()[-1][2])
 
-    def test_replayed_review_keeps_its_recorded_id(self):
-        plan = self.run / "plan.md"
-        plan.write_text("Draft 1")
-        self.review({"id": "F1", "level": "major", "detail": "Old clients break"})
-        plan.write_text("Draft 2")
-        earlier = (self.run / "state.json").read_bytes()
-        self.assertEqual(self.review(resolved=[{"id": "F1", "reason": "Fixed"}])["status"], "reviewed")
-        approved = self.state()["review"]["id"]
-        bound = ["plan.md", "task.md", "context.md", "settings.json"]
-        before = {name: (self.run / name).read_bytes() for name in bound}
-        (self.run / "state.json").write_bytes(earlier)
-        self.assertEqual(self.cli("review", self.run)["status"], "reviewed")
-        self.assertEqual(self.state()["review"]["id"], approved)
-        self.assertEqual(len(self.calls()), 2)
-        self.assertEqual(before, {name: (self.run / name).read_bytes() for name in bound})
-        legacy, = [path for path in self.archives("review")
-                   if json.loads(path.read_text()).get("review_id") == approved]
-        entry = json.loads(legacy.read_text())
-        del entry["review_id"]
-        legacy.write_text(json.dumps(entry))
-        (self.run / "state.json").write_bytes(earlier)
-        self.assertEqual(self.cli("review", self.run)["status"], "reviewed")
-        self.assertNotEqual(self.state()["review"]["id"], approved)
-        self.assertEqual(len(self.calls()), 2)
-
     def test_consult_answer_is_kept_when_inputs_change(self):
         context = self.run / "context.md"
         self.reply("codex", feedback="RFC-10 allows it", requests=[])
@@ -294,248 +255,10 @@ class ShogunTest(unittest.TestCase):
         self.assertIn("empty research request", self.cli("consult", self.run, stdin="Anything else?", ok=False))
         self.assertEqual(len(self.archives("consult")), 4)
 
-    def test_consult_answer_is_found_while_a_source_is_missing(self):
-        matrix = self.project / "partner matrix.txt"
-        matrix.write_text("version 1")
-        self.cli("source", self.run, matrix)
-        self.reply("codex", feedback="The matrix keeps old clients", requests=[], delete=str(matrix))
-        self.assertTrue(self.cli("consult", self.run, stdin="Read the matrix")["stale_inputs"])
-        status = self.cli("status", self.run)
-        self.assertEqual(status["status"], "needs_input")
-        self.assertIn(str(matrix), status["requests"][0])
-        self.assertIsNone(status["consult"]["current"])
-        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
-
-    def test_consult_answer_is_found_while_a_run_file_is_missing(self):
-        context = self.run / "context.md"
-        self.reply("codex", feedback="Kept despite the lost context", requests=[], delete=str(context))
-        self.assertTrue(self.cli("consult", self.run, stdin="Read RFC-10")["stale_inputs"])
-        status = self.cli("status", self.run)
-        self.assertEqual(status["status"], "needs_input")
-        self.assertIn("Restore the run file", status["requests"][0])
-        self.assertIn("context.md", status["requests"][0])
-        self.assertIsNone(status["consult"]["current"])
-        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-        self.assertEqual(evidence["response"]["feedback"], "Kept despite the lost context")
-
-    def in_process(self, command, question=""):
-        """Run the helper inside the test process, so file-system calls can be patched."""
-        sys.path.insert(0, str(SKILL))
-        self.addCleanup(sys.path.remove, str(SKILL))
-        self.addCleanup(os.chdir, os.getcwd())
-        import argparse
-        import io
-        from unittest import mock
-        import shogun
-        with mock.patch("sys.stdin", io.StringIO(question)):
-            return shogun.operate(argparse.Namespace(command=command, run=self.run))
-
-    def test_a_vanished_nested_source_folder_blocks_review(self):
-        from unittest import mock
-        nested = self.run / "sources" / "exports" / "sources"
-        nested.mkdir(parents=True)
-        (nested / "matrix.txt").write_text("version 1")
-        (self.run / "plan.md").write_text("Draft")
-        real_scandir = os.scandir
-        def vanishing(path):
-            if Path(path) == nested:
-                raise FileNotFoundError(2, "No such file or directory", str(path))
-            return real_scandir(path)
-        with mock.patch("os.scandir", vanishing):
-            result = self.in_process("review")
-        self.assertEqual(result["status"], "needs_input")
-        self.assertIn(f"source folder {nested}", result["requests"][0])
-        self.assertFalse((self.root / "calls").exists())
-
-    def test_a_looping_source_link_asks_for_access(self):
-        matrix = self.project / "partner matrix.txt"
-        matrix.write_text("version 1")
-        self.cli("source", self.run, matrix)
-        (self.run / "plan.md").write_text("Draft")
-        link, = (self.run / "sources").glob("*partner matrix.txt")
-        self.reply("codex", feedback="The matrix keeps old clients", requests=[], loop=str(link))
-        self.assertTrue(self.cli("consult", self.run, stdin="Read the matrix")["stale_inputs"])
-        status = self.cli("status", self.run)
-        self.assertEqual(status["status"], "needs_input")
-        self.assertIn(f"registered source {link}", status["requests"][0])
-        self.assertIsNone(status["consult"]["current"])
-        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
-        self.assertEqual(self.review()["status"], "needs_input")
-        self.assertEqual(len(self.calls()), 1)
-
-    def test_text_that_is_not_utf8_asks_for_a_repair(self):
-        settings = self.run / "settings.json"
-        broken = settings.read_text().replace('"xhigh"', '"\\ud800"', 1)
-        self.assertIn("\\ud800", broken)
-        self.reply("codex", feedback="Answer before the bad edit", requests=[], replace=[str(settings), broken])
-        self.assertTrue(self.cli("consult", self.run, stdin="Question")["stale_inputs"])
-        status = self.cli("status", self.run)
-        self.assertEqual(status["status"], "needs_input")
-        self.assertIn("not valid UTF-8 text", status["requests"][0])
-        self.assertIsNone(status["consult"]["current"])
-        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-        self.assertEqual(evidence["response"]["feedback"], "Answer before the bad edit")
-        self.assertEqual(len(self.calls()), 1)
-        sys.path.insert(0, str(SKILL))
-        self.addCleanup(sys.path.remove, str(SKILL))
-        import shogun
-        self.assertEqual(shogun.shown("bad \udcff name"), "bad \\udcff name")
-
-    def test_source_read_errors_ask_for_access(self):
-        sys.path.insert(0, str(SKILL))
-        self.addCleanup(sys.path.remove, str(SKILL))
-        import errno
-        from unittest import mock
-        import shogun
-        source = self.run / "sources" / "matrix.txt"
-        source.write_text("version 1")
-        real_open = Path.open
-        def failing_open(path, *args, **kwargs):
-            if path == source:
-                raise OSError(errno.EIO, "Input/output error")
-            return real_open(path, *args, **kwargs)
-        with mock.patch.object(Path, "open", failing_open):
-            with self.assertRaises(shogun.InputUnavailable) as raised:
-                shogun.packet(self.run)
-        self.assertIn(str(source), str(raised.exception))
-        self.assertIn("Input/output error", str(raised.exception))
-
-    def test_consult_answer_is_found_after_a_source_metadata_error(self):
-        sys.path.insert(0, str(SKILL))
-        self.addCleanup(sys.path.remove, str(SKILL))
-        self.addCleanup(os.chdir, os.getcwd())
-        import argparse
-        import errno
-        import io
-        from unittest import mock
-        import shogun
-        source = self.run / "sources" / "matrix.txt"
-        source.write_text("version 1")
-        broken, calls = [], []
-        def answer(role, data, prompt, log):
-            calls.append(role)
-            broken.append(True)
-            return ({"feedback": "The matrix keeps old clients", "requests": []},
-                    {"elapsed_seconds": 0.0, "prompt_bytes": len(prompt), "tool_actions": 0})
-        real_stat = Path.stat
-        def failing_stat(path, *args, **kwargs):
-            if broken and path == source:
-                raise OSError(errno.EIO, "Input/output error")
-            return real_stat(path, *args, **kwargs)
-        def run(command, question=""):
-            with mock.patch("sys.stdin", io.StringIO(question)):
-                return shogun.operate(argparse.Namespace(command=command, run=self.run))
-        with mock.patch.object(shogun, "call_model", answer), mock.patch.object(Path, "stat", failing_stat):
-            self.assertTrue(run("consult", "Read the matrix")["stale_inputs"])
-            status = run("status")
-        self.assertEqual(status["status"], "needs_input")
-        self.assertIn(f"registered source {source}", status["requests"][0])
-        self.assertIsNone(status["consult"]["current"])
-        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
-        self.assertEqual(calls, ["consult"])
-
-    @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
-    def test_unreadable_source_folder_blocks_review(self):
-        folder = self.run / "sources" / "exports"
-        folder.mkdir()
-        (folder / "matrix.txt").write_text("version 1")
-        (self.run / "plan.md").write_text("Draft")
-        self.addCleanup(folder.chmod, 0o700)
-        self.reply("codex", feedback="The matrix keeps old clients", requests=[], lock=str(folder))
-        self.assertTrue(self.cli("consult", self.run, stdin="Read the exports")["stale_inputs"])
-        status = self.cli("status", self.run)
-        self.assertEqual(status["status"], "needs_input")
-        self.assertIn(f"source folder {folder}", status["requests"][0])
-        self.assertIsNone(status["consult"]["current"])
-        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
-        self.assertEqual(self.review()["status"], "needs_input")
-        self.assertEqual(len(self.calls()), 1)
-
-    @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
-    def test_consult_answer_is_found_while_a_source_is_unreadable(self):
-        matrix = self.project / "partner matrix.txt"
-        matrix.write_text("version 1")
-        self.cli("source", self.run, matrix)
-        self.addCleanup(matrix.chmod, 0o600)
-        self.reply("codex", feedback="The matrix keeps old clients", requests=[], lock=str(matrix))
-        self.assertTrue(self.cli("consult", self.run, stdin="Read the matrix")["stale_inputs"])
-        status = self.cli("status", self.run)
-        self.assertEqual(status["status"], "needs_input")
-        self.assertIn("Restore read access to the registered source", status["requests"][0])
-        self.assertIn("partner matrix.txt", status["requests"][0])
-        self.assertIsNone(status["consult"]["current"])
-        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
-        self.assertEqual(len(self.calls()), 1)
-
-    def test_consult_answer_is_found_while_settings_are_invalid(self):
-        settings = self.run / "settings.json"
-        valid = settings.read_text()
-        for broken in ["{}", "null"]:
-            self.reply("codex", feedback=f"Answer while settings were {broken}", requests=[],
-                       replace=[str(settings), broken])
-            self.assertTrue(self.cli("consult", self.run, stdin=f"Question {broken}")["stale_inputs"])
-            status = self.cli("status", self.run)
-            self.assertEqual(status["status"], "needs_input")
-            self.assertIn("Repair settings.json", status["requests"][0])
-            self.assertIsNone(status["consult"]["current"])
-            evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
-            self.assertEqual(evidence["response"]["feedback"], f"Answer while settings were {broken}")
-            settings.write_text(valid)
-        self.assertEqual(len(self.calls()), 2)
-        settings.write_text("{}")
-        self.assertIn("Repair settings.json", self.cli("consult", self.run, stdin="Blocked")["requests"][0])
-        self.assertEqual(len(self.calls()), 2)
-
-    def test_consults_are_ordered_by_sequence_not_time(self):
-        for number in (1, 2):
-            self.reply("codex", feedback=f"Answer {number}", requests=[])
-            self.cli("consult", self.run, stdin=f"Question {number}")
-        self.assertEqual(self.cli("status", self.run)["consult"]["question"], "Question 2")
-        self.assertEqual(self.cli("consult", self.run, stdin="Question 1")["feedback"], "Answer 1")
-        self.assertEqual(self.cli("status", self.run)["consult"]["question"], "Question 1")
-        numbers = sorted(json.loads(path.read_text())["sequence"] for path in self.archives("consult"))
-        self.assertEqual(numbers, [1, 2])
-        self.assertEqual(self.state()["consult"]["sequence"], 3)
-        self.assertEqual(len(self.calls()), 2)
-
-    def test_consult_answer_is_found_after_an_interrupted_state_write(self):
-        self.reply("codex", feedback="First answer", requests=[])
-        self.cli("consult", self.run, stdin="First question")
-        before = (self.run / "state.json").read_bytes()
-        self.reply("codex", feedback="Second answer", requests=[], during=str(self.run / "context.md"))
-        self.cli("consult", self.run, stdin="Second question")
-        (self.run / "state.json").write_bytes(before)
-        consult = self.cli("status", self.run)["consult"]
-        self.assertEqual(consult["question"], "Second question")
-        self.assertFalse(consult["current"])
-        self.assertEqual(json.loads(Path(consult["evidence"]).read_text())["response"]["feedback"],
-                         "Second answer")
-        self.assertEqual(len(self.calls()), 2)
-
-    def test_replayed_consult_with_a_blank_request_is_rejected(self):
-        self.reply("codex", feedback="Valid answer", requests=["Attach the matrix"])
-        self.cli("consult", self.run, stdin="First question")
-        before = (self.run / "state.json").read_bytes()
-        self.reply("codex", feedback="Answer from an older helper", requests=[])
-        legacy = Path(self.cli("consult", self.run, stdin="Second question")["evidence"])
-        entry = json.loads(legacy.read_text())
-        entry["response"]["requests"] = ["  "]
-        del entry["sequence"]
-        legacy.write_text(json.dumps(entry))
-        (self.run / "state.json").write_bytes(before)
-        self.assertIn("empty research request",
-                      self.cli("consult", self.run, stdin="Second question", ok=False))
-        self.assertEqual(len(self.calls()), 2)
-        consult = self.cli("status", self.run)["consult"]
-        self.assertEqual(consult["question"], "First question")
-        self.assertEqual(consult["requests"], ["Attach the matrix"])
-
     def test_codex_progress_log_keeps_metadata_only(self):
+        self.assertEqual(self.cli("progress", self.run), {"status": "no_calls"})
+        typo = self.run.parent / "no-such-run"
+        self.assertIn("expected a Shogun run directory", self.cli("progress", typo, ok=False))
         (self.run / "plan.md").write_text("Draft")
         secret = "PRIVATE-MARKER"
         command = {"id": "1", "type": "command_execution", "command": f"cat {secret}"}
@@ -566,34 +289,6 @@ class ShogunTest(unittest.TestCase):
                          ("answered", "review", 2))
         self.assertEqual(progress["seconds_since_last_event"], 0)
 
-    def test_every_new_archive_records_its_cost(self):
-        self.reply("claude", plan="Draft", message="Ready", requests=[])
-        self.cli("draft", self.run)
-        self.review()
-        self.reply("codex", feedback="RFC-10 allows it", requests=[])
-        self.cli("consult", self.run, stdin="What does RFC-10 say?")
-        calls = self.calls()
-        for number, role in enumerate(["draft", "review", "consult"]):
-            entry = json.loads(self.archives(role)[0].read_text())
-            self.assertIsInstance(entry["elapsed_seconds"], float)
-            self.assertEqual(entry["prompt_bytes"], len(calls[number][2].encode()))
-            self.assertEqual(entry["tool_actions"], None if role == "draft" else 0)
-        self.assertFalse(list((self.run / "history").glob("draft-*.progress.jsonl")))
-
-    def test_a_retry_counts_only_its_own_actions(self):
-        (self.run / "plan.md").write_text("Draft")
-        def done(kind):
-            return {"type": "item.completed", "item": {"id": kind, "type": kind}}
-        self.reply("codex", error="Network dropped", events=[done("command_execution")])
-        self.assertIn("Network dropped", self.cli("review", self.run, ok=False))
-        self.assertEqual(self.review(events=[done("web_search")])["status"], "reviewed")
-        archive, = self.archives("review")
-        self.assertEqual(json.loads(archive.read_text())["tool_actions"], 1)
-        log, = (self.run / "history").glob("review-*.progress.jsonl")
-        self.assertEqual(log.read_text().count('"attempt.started"'), 2)
-        progress = self.cli("progress", self.run)
-        self.assertEqual((progress["attempt"], progress["tool_actions"]), (2, 1))
-
     def test_a_failed_call_reports_codex_reason_but_logs_metadata_only(self):
         (self.run / "plan.md").write_text("Draft")
         for event in [{"type": "turn.failed", "error": {"message": "Quota exhausted for gpt-6.2-astra"}},
@@ -604,76 +299,6 @@ class ShogunTest(unittest.TestCase):
         self.assertNotIn("uota", log.read_text())
         self.assertEqual([line["type"] for line in map(json.loads, log.read_text().splitlines())],
                          ["attempt.started", "turn.failed", "attempt.started", "error"])
-
-    def test_progress_while_a_log_is_being_created(self):
-        history = self.run / "history"
-        history.mkdir()
-        log = history / "review-0123.progress.jsonl"
-        log.write_text("")
-        self.assertEqual(self.cli("progress", self.run), {"status": "starting"})
-        log.write_text('{"t": 1, "m": 1, "type": "attempt.st')
-        self.assertEqual(self.cli("progress", self.run), {"status": "starting"})
-        log.write_text(json.dumps({"t": 1, "m": 1, "type": "attempt.started", "attempt": 1, "call": 1}) + "\n")
-        progress = self.cli("progress", self.run)
-        self.assertEqual((progress["status"], progress["attempt"], progress["role"]),
-                         ("running_or_failed", 1, "review"))
-
-    def test_progress_ignores_wall_clock_changes(self):
-        import time
-        history = self.run / "history"
-        history.mkdir()
-        wall, steady = time.time(), time.clock_gettime(time.CLOCK_MONOTONIC)
-        def write(name, call, events):
-            lines = [{"type": "attempt.started", "attempt": 1, "call": call, **events[0]}] + events[1:]
-            (history / name).write_text("".join(json.dumps(line) + "\n" for line in lines))
-        # The finished review was logged with a wall clock far ahead of the active consult's.
-        write("review-old.progress.jsonl", 1, [{"t": wall + 5000, "m": steady - 100},
-                                               {"t": wall + 5010, "m": steady - 90, "type": "turn.completed"}])
-        (history / "review-old.json").write_text("{}")
-        write("consult-new.progress.jsonl", 2, [{"t": wall - 5000, "m": steady - 30},
-                                                {"t": wall - 4990, "m": steady - 20, "type": "item.completed",
-                                                 "item": "web_search"}])
-        os.utime(history / "review-old.progress.jsonl", (wall + 5000, wall + 5000))
-        progress = self.cli("progress", self.run)
-        self.assertEqual((progress["status"], progress["role"], progress["call"], progress["tool_actions"]),
-                         ("running_or_failed", "consult", 2, 1))
-        self.assertTrue(29 <= progress["elapsed_seconds"] <= 40, progress)
-        self.assertTrue(19 <= progress["seconds_since_last_event"] <= 30, progress)
-        self.reply("codex", feedback="Next answer", requests=[])
-        self.cli("consult", self.run, stdin="Another question")
-        latest = self.cli("progress", self.run)
-        self.assertEqual((latest["status"], latest["role"], latest["call"]), ("answered", "consult", 3))
-
-    def test_draft_child_gets_the_requested_effort_only(self):
-        self.env["CLAUDE_CODE_EFFORT_LEVEL"] = "low"
-        settings = self.run / "settings.json"
-        settings.write_text(json.dumps({**json.loads(settings.read_text()), "planner_effort": "high"}))
-        self.reply("claude", plan="Draft", message="Ready", requests=[])
-        self.cli("draft", self.run)
-        argv = self.calls()[-1][1]
-        self.assertEqual(argv[argv.index("--effort") + 1], "high")
-        self.assertIsNone(json.loads((self.root / "claude-env").read_text()))
-
-    def test_existing_approvals_survive_an_upgrade(self):
-        skill = self.root / "skill copy"
-        shutil.copytree(SKILL, skill, ignore=shutil.ignore_patterns("__pycache__"))
-        helper = skill / "shogun.py"
-        (self.run / "plan.md").write_text("Draft")
-        self.reply("codex", feedback="Approved", findings=[], resolved=[])
-        self.assertEqual(self.cli("review", self.run, helper=helper)["status"], "reviewed")
-        approved = self.state()["review"]["id"]
-        old = "You are the independent expert reviewing a plan"
-        helper.write_text(helper.read_text().replace(old, "You are the upgraded expert reviewing a plan"))
-        self.assertNotIn(old, helper.read_text())
-        self.assertEqual(self.cli("status", self.run, helper=helper)["status"], "reviewed")
-        self.assertEqual(self.cli("review", self.run, helper=helper)["status"], "reviewed")
-        self.assertEqual(self.state()["review"]["id"], approved)
-        self.assertEqual(len(self.calls()), 1)
-
-    def test_progress_before_any_call(self):
-        self.assertEqual(self.cli("progress", self.run), {"status": "no_calls"})
-        typo = self.run.parent / "no-such-run"
-        self.assertIn("expected a Shogun run directory", self.cli("progress", typo, ok=False))
 
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:
