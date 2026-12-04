@@ -127,7 +127,11 @@ def link_sources(run, paths):
         path = path.absolute()
         if path.is_dir():
             raise ValueError(f"{path} is a directory; register the particular file used as evidence")
-        if run in path.resolve().parents:
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError) as error:
+            raise ValueError(f"{shown(path)} cannot be resolved ({shown(error)})") from None
+        if run in resolved.parents:
             raise ValueError(f"{path} is inside the run; place a snapshot in sources/ directly")
         key = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
         link = run / "sources" / f"{key}-{path.name}"
@@ -164,31 +168,53 @@ def fingerprint(data):
     return hashlib.sha256(encode(data).encode()).hexdigest()
 
 
-def source_entries(folder):
+def shown(value):
+    """Text that can always be written as UTF-8 JSON, even for undecodable file names."""
+    return str(value).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def unreadable(what, path, error):
+    detail = getattr(error, "strerror", None) or error
+    return InputUnavailable(f"Restore read access to {what} {shown(path)} ({shown(detail)})")
+
+
+def link_target(link):
+    """Where a registered link points, without following loops."""
+    try:
+        return os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
+    except OSError:
+        return "its target"
+
+
+def missing(link):
+    return MissingSource(f"Restore access to {shown(link_target(link))} "
+                         f"or replace the registered source {shown(link)}")
+
+
+def source_entries(folder, top):
     """Every entry under sources/ that is not a real directory, as (path, is_symlink).
 
-    Unlike Path.rglob, an unreadable folder is reported instead of silently skipped.
+    Unlike Path.rglob, an unreadable or vanished folder is reported instead of skipped.
+    Only a missing top-level sources/ folder means the run has no sources.
     """
     try:
         with os.scandir(folder) as listing:
             entries = sorted(listing, key=lambda entry: entry.name)
-    except FileNotFoundError:
-        if folder.name == "sources":
+    except FileNotFoundError as error:
+        if top:
             return
-        raise InputUnavailable(f"Restore the source folder {folder}") from None
+        raise unreadable("the source folder", folder, error) from None
     except OSError as error:
-        raise InputUnavailable(f"Restore read access to the source folder {folder} "
-                               f"({error.strerror or error})") from None
+        raise unreadable("the source folder", folder, error) from None
     for entry in entries:
         path = Path(entry.path)
         try:
             folder_entry = entry.is_dir(follow_symlinks=False)
             link = entry.is_symlink()
         except OSError as error:
-            raise InputUnavailable(f"Restore read access to the registered source {path} "
-                                   f"({error.strerror or error})") from None
+            raise unreadable("the registered source", path, error) from None
         if folder_entry:
-            yield from source_entries(path)
+            yield from source_entries(path, top=False)
         else:
             yield path, link
 
@@ -199,7 +225,7 @@ def source_digest(path, link):
         info = path.stat()
         if not stat.S_ISREG(info.st_mode):
             if link:
-                raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}")
+                raise missing(path)
             return None
         digest = hashlib.sha256()
         with path.open("rb") as stream:
@@ -208,25 +234,37 @@ def source_digest(path, link):
         return digest.hexdigest()
     except OSError as error:
         if link and error.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
-            raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}") from None
-        raise InputUnavailable(f"Restore read access to the registered source {path} "
-                               f"({error.strerror or error})") from None
+            raise missing(path) from None
+        raise unreadable("the registered source", path, error) from None
 
 
 def packet(run):
+    """The reviewed inputs and their digest; any input that cannot be used asks for a repair."""
+    try:
+        return build_packet(run)
+    except InputUnavailable:
+        raise
+    except UnicodeError as error:
+        raise InputUnavailable("Rename or repair the run input that is not valid UTF-8 text, such as a "
+                               f"source file name or a settings value ({shown(error)})") from None
+    except (OSError, ValueError, RuntimeError) as error:
+        raise InputUnavailable(f"Repair the run inputs; they cannot be read ({shown(error)})") from None
+
+
+def build_packet(run):
     try:
         texts = {name: (run / name).read_bytes().decode("utf-8")
                  for name in ("task.md", "context.md", "plan.md")}
         settings = read_json(run / "settings.json")
     except (OSError, ValueError) as error:
-        raise InputUnavailable(f"Restore the run file that cannot be read ({error}); "
+        raise InputUnavailable(f"Restore the run file that cannot be read ({shown(error)}); "
                                "task.md, context.md, plan.md and settings.json must be UTF-8") from None
     if not isinstance(settings, dict) or set(settings) != set(DEFAULTS) or not all(
             isinstance(s, str) and s.strip() for s in settings.values()):
         raise InputUnavailable("Repair settings.json: it must hold nonblank model and effort strings for "
                                + ", ".join(DEFAULTS))
     sources = {}
-    for path, link in source_entries(run / "sources"):
+    for path, link in source_entries(run / "sources", top=True):
         digest = source_digest(path, link)
         if digest is not None:
             sources[str(path.relative_to(run))] = digest
