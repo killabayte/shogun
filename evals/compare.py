@@ -31,8 +31,12 @@ VERDICT_LINE = re.compile(r"Verdict for ([^:]+):(.*)")
 CHOICE = re.compile(r"(X better|Y better|same)\b(.*)", re.IGNORECASE)
 
 
+class Refused(Exception):
+    """The runs cannot be compared, for the reason given. run.py uses the same checks."""
+
+
 def fail(message):
-    sys.exit(f"compare.py: {message}")
+    raise Refused(message)
 
 
 def sample_tasks(folder):
@@ -68,6 +72,11 @@ def load(results, label, tasks):
         plan = (path / "plan.md").read_text(encoding="utf-8")
         if not plan.strip() or not isinstance(record.get("questions"), list):
             fail(f"{label}/{task} has an empty plan or no questions list; rerun it before comparing")
+        files = record.get("task_files")
+        if not files:
+            fail(f"{label}/{task} has no task_files, so its inputs cannot be checked")
+        if hashlib.sha256(record.get("task_text", "").encode("utf-8")).hexdigest() != files.get("task.md"):
+            fail(f"{label}/{task}: the recorded task text does not match its task.md hash")
         runs[task] = (record, plan, fingerprint(path))
     versions = {(record.get("skill") or {}).get("files_sha256") for record, _, _ in runs.values()}
     if len(versions) != 1 or None in versions:
@@ -77,17 +86,11 @@ def load(results, label, tasks):
 
 def check_inputs(baseline, candidate, base, cand):
     for task in base:
-        ours, theirs = base[task][0].get("task_files"), cand[task][0].get("task_files")
-        if not ours or not theirs:
-            fail(f"{task}: a record has no task_files, so its inputs cannot be checked")
+        ours, theirs = base[task][0]["task_files"], cand[task][0]["task_files"]
         if ours != theirs:
             differ = sorted(name for name in set(ours) | set(theirs) if ours.get(name) != theirs.get(name))
             fail(f"{baseline} and {candidate} drafted {task} from different task files "
                  f"({', '.join(differ)}); rerun one of them")
-        for label, record in ((baseline, base[task][0]), (candidate, cand[task][0])):
-            text = record.get("task_text", "")
-            if hashlib.sha256(text.encode("utf-8")).hexdigest() != record["task_files"].get("task.md"):
-                fail(f"{label}/{task}: the recorded task text does not match its task.md hash")
 
 
 def classify(outcomes):
@@ -191,6 +194,13 @@ def main():
     parser.add_argument("--tasks", type=Path, default=HERE / "tasks")
     parser.add_argument("--results", type=Path, default=HERE / "results")
     args = parser.parse_args()
+    try:
+        compare(args)
+    except Refused as error:
+        sys.exit(f"compare.py: {error}")
+
+
+def compare(args):
     names = (args.baseline, args.candidate)
     if not all(LABEL.fullmatch(name) for name in names):
         fail("labels are letters, digits, '.', '_' or '-', starting with a letter or digit")

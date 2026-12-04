@@ -21,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 
+import compare
+
 HERE = Path(__file__).resolve().parent
 SETTINGS = {"planner": "claude-opus-5-5", "planner_effort": "xhigh",
             "reviewer": "gpt-6.2-astra", "reviewer_effort": "xhigh"}
@@ -53,11 +55,11 @@ def task_files(task):
             for path in sorted(task.rglob("*")) if path.is_file() and "__pycache__" not in path.parts}
 
 
-def revision(skill):
-    """The skill under test: its Git commit, whether it has local changes, and a file hash."""
+def revision(snapshot, skill):
+    """The skill under test: a hash of the snapshot every task uses, and the source's Git state."""
     digest = hashlib.sha256()
-    for path in sorted(p for p in skill.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
-        digest.update(str(path.relative_to(skill)).encode() + b"\0" + path.read_bytes() + b"\0")
+    for path in sorted(p for p in snapshot.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+        digest.update(str(path.relative_to(snapshot)).encode() + b"\0" + path.read_bytes() + b"\0")
     def git(*args):
         result = subprocess.run(["git", "-C", str(skill), *args], capture_output=True, text=True)
         return result.stdout.strip() if result.returncode == 0 else None
@@ -131,18 +133,18 @@ def load_record(folder):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def unusable(folder):
-    """Why a saved task result cannot serve as a baseline, or None when it can."""
-    record = load_record(folder)
-    if record is None:
-        return "not recorded"
-    if not record.get("valid"):
-        return record.get("reason", "invalid")
-    plan = folder / "plan.md"
-    if not plan.is_file() or not plan.read_text(encoding="utf-8").strip():
-        return "its plan.md is missing or empty"
-    if not isinstance(record.get("questions"), list):
-        return "it has no questions list"
+def bind(folder, current):
+    """Tie a label to one skill version. Returns the other version it is already tied to, if any."""
+    path = folder / "skill.json"
+    draft = folder / f".skill.json.{os.getpid()}"
+    draft.write_text(json.dumps({"files_sha256": current["files_sha256"]}) + "\n", encoding="utf-8")
+    try:
+        os.link(draft, path)  # creates skill.json complete, or fails when it exists
+    except FileExistsError:
+        held = json.loads(path.read_text(encoding="utf-8")).get("files_sha256")
+        return None if held == current["files_sha256"] else held
+    finally:
+        draft.unlink()
     return None
 
 
@@ -193,31 +195,43 @@ def main():
             refuse(f"unknown task {', '.join(sorted(unknown))}")
     selected = [task for task in tasks if not args.task or task.name in args.task]
     if args.label != args.baseline:
-        bad = []
-        for task in tasks:
-            folder = args.results / args.baseline / task.name
-            problem = unusable(folder)
-            if not problem and load_record(folder).get("task_files") != task_files(task):
-                problem = "recorded from other task files"
-            if problem:
-                bad.append(f"{task.name}: {problem}")
-        if bad:
+        # The comparator's own checks, so a candidate never pays for calls it cannot compare.
+        try:
+            baseline = compare.load(args.results, args.baseline, [task.name for task in tasks])
+        except compare.Refused as error:
             refuse(f"record a usable '{args.baseline}' run of the current sample tasks first; "
-                   f"no calls were made. Invalid, missing or outdated: {'; '.join(bad)}")
-    current = revision(skill)
-    other = sorted(task.name for task in tasks if task not in selected
-                   and (load_record(args.results / args.label / task.name) or {}).get("skill", {})
-                   .get("files_sha256", current["files_sha256"]) != current["files_sha256"])
-    if other:
-        refuse(f"{args.label} already holds results from another version of the skill ({', '.join(other)}); "
-               "use a new label")
-    taken = reserve(args.results, args.label, selected)
-    if taken:
-        refuse(f"{taken} already exists; move it away to run again")
+                   f"no calls were made. {error}")
+        outdated = [task.name for task in tasks if baseline[task.name][0]["task_files"] != task_files(task)]
+        if outdated:
+            refuse(f"'{args.baseline}' was recorded from other task files ({', '.join(outdated)}); "
+                   "no calls were made")
+    with tempfile.TemporaryDirectory(prefix="shogun-eval-skill-") as temp:
+        # One snapshot of the skill is hashed and used by every task of this run.
+        snapshot = Path(temp) / "skill"
+        shutil.copytree(skill, snapshot, ignore=shutil.ignore_patterns("__pycache__"))
+        current = revision(snapshot, skill)
+        other = sorted(task.name for task in tasks if task not in selected
+                       and (load_record(args.results / args.label / task.name) or {}).get("skill", {})
+                       .get("files_sha256", current["files_sha256"]) != current["files_sha256"])
+        if other:
+            refuse(f"{args.label} already holds results from another version of the skill "
+                   f"({', '.join(other)}); use a new label")
+        taken = reserve(args.results, args.label, selected)
+        if taken:
+            refuse(f"{taken} already exists; move it away to run again")
+        held = bind(args.results / args.label, current)
+        if held:
+            for task in selected:
+                (args.results / args.label / task.name).rmdir()
+            refuse(f"{args.label} is bound to another version of the skill ({held[:12]}); use a new label")
+        run_all(args, selected, snapshot, current)
+
+
+def run_all(args, selected, snapshot, current):
     summary = {"label": args.label, "skill": current, "tasks": {}}
     for task in selected:
         out = args.results / args.label / task.name
-        record = run_task(task, skill, out)
+        record = run_task(task, snapshot, out)
         record["skill"] = current
         (out / "record.json").write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n",
                                          encoding="utf-8")
