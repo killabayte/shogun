@@ -26,6 +26,9 @@ if "during" in payload:
     Path(payload.pop("during")).write_text("new primary evidence")
 if "delete" in payload:
     Path(payload.pop("delete")).unlink()
+if "replace" in payload:
+    target, text = payload.pop("replace")
+    Path(target).write_text(text)
 if role == "claude":
     print(json.dumps({"subtype":"success","structured_output":payload}))
 else:
@@ -298,6 +301,37 @@ class ShogunTest(unittest.TestCase):
         evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
         self.assertEqual(evidence["response"]["feedback"], "Kept despite the lost context")
 
+    def test_consult_answer_is_found_while_settings_are_invalid(self):
+        settings = self.run / "settings.json"
+        valid = settings.read_text()
+        for broken in ["{}", "null"]:
+            self.reply("codex", feedback=f"Answer while settings were {broken}", requests=[],
+                       replace=[str(settings), broken])
+            self.assertTrue(self.cli("consult", self.run, stdin=f"Question {broken}")["stale_inputs"])
+            status = self.cli("status", self.run)
+            self.assertEqual(status["status"], "needs_input")
+            self.assertIn("Repair settings.json", status["requests"][0])
+            self.assertIsNone(status["consult"]["current"])
+            evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+            self.assertEqual(evidence["response"]["feedback"], f"Answer while settings were {broken}")
+            settings.write_text(valid)
+        self.assertEqual(len(self.calls()), 2)
+        settings.write_text("{}")
+        self.assertIn("Repair settings.json", self.cli("consult", self.run, stdin="Blocked")["requests"][0])
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_consults_are_ordered_by_sequence_not_time(self):
+        for number in (1, 2):
+            self.reply("codex", feedback=f"Answer {number}", requests=[])
+            self.cli("consult", self.run, stdin=f"Question {number}")
+        self.assertEqual(self.cli("status", self.run)["consult"]["question"], "Question 2")
+        self.assertEqual(self.cli("consult", self.run, stdin="Question 1")["feedback"], "Answer 1")
+        self.assertEqual(self.cli("status", self.run)["consult"]["question"], "Question 1")
+        numbers = sorted(json.loads(path.read_text())["sequence"] for path in self.archives("consult"))
+        self.assertEqual(numbers, [1, 2])
+        self.assertEqual(self.state()["consult"]["sequence"], 3)
+        self.assertEqual(len(self.calls()), 2)
+
     def test_consult_answer_is_found_after_an_interrupted_state_write(self):
         self.reply("codex", feedback="First answer", requests=[])
         self.cli("consult", self.run, stdin="First question")
@@ -320,7 +354,7 @@ class ShogunTest(unittest.TestCase):
         legacy = Path(self.cli("consult", self.run, stdin="Second question")["evidence"])
         entry = json.loads(legacy.read_text())
         entry["response"]["requests"] = ["  "]
-        del entry["archived_at"]
+        del entry["sequence"]
         legacy.write_text(json.dumps(entry))
         (self.run / "state.json").write_bytes(before)
         self.assertIn("empty research request",
