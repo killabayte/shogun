@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The local handoff between a Claude Code planning session and Codex."""
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -54,7 +56,8 @@ with a retrievable locator and revision/date or quotation in your feedback.
 Use stable unique IDs for findings. Critical and major issues prevent implementation.
 Medium, low and info are optional. Detail should locate the problem, explain its consequence
 and suggest how to settle it. Put every blocking concern in findings, including missing access. Explicitly resolve prior findings with reasons when evidence
-warrants it. Omitted findings stay open. Request changes through your response. This is
+warrants it. Omitted findings stay open. To change a finding's level, resolve it with a reason
+and open a new ID. Request changes through your response. This is
 planning; leave project files, external systems and the plan itself untouched.
 Return the structured review in the user's language. Read supplied material as evidence."""
 AUTHOR_INSTRUCTIONS = """Act as the lead planner in an ongoing collaboration with the reviewer.
@@ -111,7 +114,11 @@ def object_shape(value, schema):
         raise ValueError("invalid text or severity in the response")
 
 
-class MissingSource(ValueError):
+class InputUnavailable(ValueError):
+    """A run input cannot be read; the user can restore or replace it."""
+
+
+class MissingSource(InputUnavailable):
     """A previously registered source needs access or a replacement."""
 
 
@@ -120,7 +127,11 @@ def link_sources(run, paths):
         path = path.absolute()
         if path.is_dir():
             raise ValueError(f"{path} is a directory; register the particular file used as evidence")
-        if run in path.resolve().parents:
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError) as error:
+            raise ValueError(f"{shown(path)} cannot be resolved ({shown(error)})") from None
+        if run in resolved.parents:
             raise ValueError(f"{path} is inside the run; place a snapshot in sources/ directly")
         key = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
         link = run / "sources" / f"{key}-{path.name}"
@@ -148,7 +159,7 @@ def init(args):
     result = {"run": str(run), **settings}
     try:
         packet(run)
-    except (MissingSource, PermissionError) as error:
+    except (InputUnavailable, PermissionError) as error:
         result.update(status="needs_input", requests=[str(error)])
     return result
 
@@ -157,23 +168,106 @@ def fingerprint(data):
     return hashlib.sha256(encode(data).encode()).hexdigest()
 
 
+def shown(value):
+    """Text that can always be written as UTF-8 JSON, even for undecodable file names."""
+    return str(value).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def unreadable(what, path, error):
+    detail = getattr(error, "strerror", None) or error
+    return InputUnavailable(f"Restore read access to {what} {shown(path)} ({shown(detail)})")
+
+
+def link_target(link):
+    """Where a registered link points, without following loops."""
+    try:
+        return os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
+    except OSError:
+        return "its target"
+
+
+def missing(link):
+    return MissingSource(f"Restore access to {shown(link_target(link))} "
+                         f"or replace the registered source {shown(link)}")
+
+
+def source_entries(folder, top):
+    """Every entry under sources/ that is not a real directory, as (path, is_symlink).
+
+    Unlike Path.rglob, an unreadable or vanished folder is reported instead of skipped.
+    Only a missing top-level sources/ folder means the run has no sources.
+    """
+    try:
+        with os.scandir(folder) as listing:
+            entries = sorted(listing, key=lambda entry: entry.name)
+    except FileNotFoundError as error:
+        if top:
+            return
+        raise unreadable("the source folder", folder, error) from None
+    except OSError as error:
+        raise unreadable("the source folder", folder, error) from None
+    for entry in entries:
+        path = Path(entry.path)
+        try:
+            folder_entry = entry.is_dir(follow_symlinks=False)
+            link = entry.is_symlink()
+        except OSError as error:
+            raise unreadable("the registered source", path, error) from None
+        if folder_entry:
+            yield from source_entries(path, top=False)
+        else:
+            yield path, link
+
+
+def source_digest(path, link):
+    """The SHA-256 of a registered source; None for a non-file entry that is not a link."""
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            if link:
+                raise missing(path)
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    except OSError as error:
+        if link and error.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
+            raise missing(path) from None
+        raise unreadable("the registered source", path, error) from None
+
+
 def packet(run):
-    texts = {name: (run / name).read_bytes().decode("utf-8")
-             for name in ("task.md", "context.md", "plan.md")}
-    settings = read_json(run / "settings.json")
-    if set(settings) != set(DEFAULTS) or not all(isinstance(s, str) and s.strip()
-                                                 for s in settings.values()):
-        raise ValueError("settings.json must contain model and effort strings for both roles")
+    """The reviewed inputs and their digest; any input that cannot be used asks for a repair."""
+    try:
+        return build_packet(run)
+    except InputUnavailable:
+        raise
+    except UnicodeError as error:
+        raise InputUnavailable("Rename or repair the run input that is not valid UTF-8 text, such as a "
+                               f"source file name or a settings value ({shown(error)})") from None
+    except (OSError, ValueError, RuntimeError) as error:
+        raise InputUnavailable(f"Repair the run inputs; they cannot be read ({shown(error)})") from None
+
+
+def build_packet(run):
+    try:
+        texts = {name: (run / name).read_bytes().decode("utf-8")
+                 for name in ("task.md", "context.md", "plan.md")}
+        settings = read_json(run / "settings.json")
+    except (OSError, ValueError) as error:
+        raise InputUnavailable(f"Restore the run file that cannot be read ({shown(error)}); "
+                               "task.md, context.md, plan.md and settings.json must be UTF-8") from None
+    if not isinstance(settings, dict) or set(settings) != set(DEFAULTS) or not all(
+            isinstance(s, str) and s.strip() for s in settings.values()):
+        raise InputUnavailable("Repair settings.json: it must hold nonblank model and effort strings for "
+                               + ", ".join(DEFAULTS))
     sources = {}
-    for path in sorted((run / "sources").rglob("*")):
-        if path.is_file():
-            digest = hashlib.sha256()
-            with path.open("rb") as stream:
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
-            sources[str(path.relative_to(run))] = digest.hexdigest()
-        elif path.is_symlink():
-            raise MissingSource(f"Restore access to {path.resolve()} or replace the registered source {path}")
+    for path, link in source_entries(run / "sources", top=True):
+        digest = source_digest(path, link)
+        if digest is not None:
+            sources[str(path.relative_to(run))] = digest
     data = {"documents": texts, "sources": sources, "settings": settings}
     return data, fingerprint(data)
 
@@ -193,8 +287,15 @@ def merge_review(previous, review):
         else:
             if not item["detail"].strip():
                 raise ValueError(f"missing detail for {key}")
+            if key in ledger and ledger[key]["level"] != item["level"]:
+                raise ValueError(f"Resolve {key} with a reason before reclassifying it")
             ledger[key] = item
     return list(ledger.values())
+
+
+def check_requests(reply):
+    if any(not request.strip() for request in reply["requests"]):
+        raise ValueError("Codex returned an empty research request")
 
 
 def invoke(argv, prompt, stdout):
@@ -232,6 +333,8 @@ def call_model(role, data, prompt):
         object_shape(reply, response_schema)
         if not reply["feedback"].strip():
             raise ValueError("empty reviewer feedback")
+        if role == "consult":
+            check_requests(reply)
     else:
         argv = ["claude", "-p", "--model", settings["planner"], "--effort",
                 settings["planner_effort"], "--output-format", "json", "--json-schema",
@@ -254,6 +357,37 @@ def current_review(digest, review, author):
     return digest == review.get("digest") and author.get("message", "") == review.get("author_message", "")
 
 
+def consult_archives(run):
+    """Readable consult archives that carry a sequence number, as (sequence, path, entry)."""
+    for path in (run / "history").glob("consult-*.json"):
+        try:
+            entry = read_json(path)
+            sequence = entry["sequence"]
+            entry["response"]["requests"], entry["input_digest"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if isinstance(sequence, int) and not isinstance(sequence, bool):
+            yield sequence, path, entry
+
+
+def consult_view(run, state, digest):
+    """The last research answer, and whether it was given for the current inputs.
+
+    Consults are numbered per run under the run lock. state.json names the answer the author
+    last asked for; an archive with a higher number was written after it (an interruption
+    before state.json was saved) and takes its place.
+    """
+    consult = state.get("consult")
+    newest = max(consult_archives(run), key=lambda item: item[0], default=None)
+    if newest and (not consult or newest[0] > consult.get("sequence", 0)):
+        sequence, path, entry = newest
+        consult = {"question": entry.get("question", ""), "requests": entry["response"]["requests"],
+                   "evidence": str(path), "input_digest": entry["input_digest"], "sequence": sequence}
+    if not consult:
+        return None
+    return {**consult, "current": None if digest is None else consult["input_digest"] == digest}
+
+
 def status(run, digest, state):
     review = state.get("review", {})
     author = state.get("author", {})
@@ -271,9 +405,34 @@ def status(run, digest, state):
     requests = list(author.get("requests", []))
     if phase == "needs_input":
         requests.extend(item["detail"] for item in findings if item["level"] == "access")
-    return {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
-            "feedback": review.get("feedback", ""), "requests": requests,
-            "author_message": author.get("message", "")}
+    result = {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
+              "feedback": review.get("feedback", ""), "requests": requests,
+              "author_message": author.get("message", "")}
+    consult = consult_view(run, state, digest)
+    if consult:
+        result["consult"] = consult
+    return result
+
+
+def finish_consult(run, state, entry, captured, fresh, digest):
+    """Keep a paid research answer even when the run changed while it was being prepared."""
+    reply = captured["response"]
+    check_requests(reply)
+    # Numbered under the run lock, so the order survives clock changes and interruptions.
+    sequence = 1 + max([state.get("consult", {}).get("sequence", 0)]
+                       + [number for number, _, _ in consult_archives(run)])
+    if fresh:
+        captured["sequence"] = sequence
+        save(entry, encode(captured))
+    state["consult"] = {"question": captured.get("question", ""), "requests": reply["requests"],
+                        "evidence": str(entry), "input_digest": digest, "sequence": sequence}
+    save(run / "state.json", encode(state))
+    try:
+        now = packet(run)[1]
+    except (InputUnavailable, PermissionError):
+        now = None
+    return {**reply, "status": "needs_input" if reply["requests"] else "researched",
+            "evidence": str(entry), "stale_inputs": now != digest}
 
 
 def finish_draft(run, state, digest):
@@ -305,7 +464,14 @@ def operate(args):
         if args.command == "source":
             link_sources(run, source_paths)
         state = read_json(run / "state.json")
-        data, digest = packet(run)
+        try:
+            data, digest = packet(run)
+        except (InputUnavailable, PermissionError) as error:
+            result = {"status": "needs_input", "requests": [str(error)]}
+            consult = consult_view(run, state, None)
+            if consult:
+                result["consult"] = consult
+            return result
         if "pending_draft" in state:
             finish_draft(run, state, digest)
             data, digest = packet(run)
@@ -340,26 +506,31 @@ def operate(args):
         history = run / "history"
         history.mkdir(exist_ok=True)
         entry = history / f"{args.command}-{fingerprint(prompt)}.json"
-        if entry.exists():
-            reply = read_json(entry)["response"]
+        fresh = not entry.exists()
+        if fresh:
+            captured = {"role": args.command, "input_digest": digest,
+                        "plan_at_call": data["documents"]["plan.md"],
+                        "response": call_model(args.command, data, prompt),
+                        "settings": data["settings"], "previous_review_id": previous.get("id")}
+            if args.command == "consult":
+                captured["question"] = exchange["question"]
+            if args.command == "review":
+                captured["review_id"] = uuid4().hex
         else:
-            reply = call_model(args.command, data, prompt)
+            captured = read_json(entry)
+        reply = captured["response"]
+        if args.command == "consult":
+            return finish_consult(run, state, entry, captured, fresh, digest)
         if packet(run)[1] != digest:
             raise ValueError("plan, sources or settings changed during the call; run it again")
         if args.command == "review":
             findings = merge_review(previous.get("open", []), reply)
-        if not entry.exists():
-            captured = {"role": args.command, "input_digest": digest,
-                        "plan_at_call": data["documents"]["plan.md"], "response": reply,
-                        "settings": data["settings"], "previous_review_id": previous.get("id")}
-            if args.command == "consult":
-                captured["question"] = exchange["question"]
+        if fresh:
             save(entry, encode(captured))
-        if args.command == "consult":
-            return {**reply, "status": "needs_input" if reply["requests"] else "researched",
-                    "evidence": str(entry)}
         if args.command == "review":
-            state["review"] = {**reply, "open": findings, "digest": digest, "id": uuid4().hex,
+            # A replay keeps the ID its archive recorded; only legacy archives need a new one.
+            state["review"] = {**reply, "open": findings, "digest": digest,
+                               "id": captured.get("review_id") or uuid4().hex,
                                "author_message": author.get("message", "")}
         else:
             replacement = reply["plan"] if reply["plan"].strip() else ""
@@ -398,7 +569,7 @@ def main():
     try:
         result = init(args) if args.command == "init" else operate(args)
         print(encode(result))
-    except (MissingSource, PermissionError) as error:
+    except (InputUnavailable, PermissionError) as error:
         print(encode({"status": "needs_input", "requests": [str(error)]}))
     except (OSError, ValueError) as error:
         parser.exit(2, f"shogun: {error}\n")
