@@ -65,9 +65,9 @@ class EvalKitTest(unittest.TestCase):
         path = self.root / "calls"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
-    def runner(self, label, ok=True):
+    def runner(self, label, *extra, ok=True):
         result = subprocess.run([sys.executable, str(RUNNER), "--skill", str(SKILL), "--label", label,
-                                 "--tasks", str(self.tasks), "--results", str(self.results)],
+                                 "--tasks", str(self.tasks), "--results", str(self.results), *extra],
                                 env=self.env, capture_output=True, text=True)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -166,6 +166,12 @@ class EvalKitTest(unittest.TestCase):
         before = len(self.calls())
         self.assertIn("already exists", self.runner("baseline", ok=False).stderr)
         self.assertEqual(len(self.calls()), before)
+        shutil.move(str(self.results / "baseline" / "t2"), str(self.root / "t2-attempt-1"))
+        self.runner("baseline", "--task", "t2")
+        self.assertEqual([(c["kind"], c["task"]) for c in self.calls()[before:]],
+                         [("draft", "TASK-TWO"), ("reader", "TASK-TWO")])
+        self.assertTrue(json.loads((self.results / "baseline" / "t1" / "record.json").read_text())["valid"])
+        self.assertIn("unknown task", self.runner("baseline", "--task", "t9", ok=False).stderr)
 
 
 if __name__ == "__main__":

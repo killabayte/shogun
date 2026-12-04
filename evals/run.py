@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Draft each sample task with one Shogun skill and ask a fresh reader what is still unclear.
 
-    python3 evals/run.py --skill SKILL_FOLDER --label NAME
+    python3 evals/run.py --skill SKILL_FOLDER --label NAME [--task NAME ...]
     make eval SKILL=SKILL_FOLDER LABEL=NAME
 
 Each run makes live model calls: one draft and one fresh read per sample task (4 for the two
-tasks). Never run it in CI. Results go to the git-ignored evals/results/<label>/. Any label
-other than the baseline runs only after a valid baseline has been recorded.
+tasks). Never run it in CI. Results go to the git-ignored evals/results/<label>/<task>/ and are
+never overwritten: to repeat one task, move its folder away and pass --task. Any label other than
+the baseline runs only after a valid baseline has been recorded.
 """
 import argparse
 import hashlib
@@ -125,6 +126,7 @@ def main():
     parser.add_argument("--skill", type=Path, required=True, help="the Shogun skill folder to test")
     parser.add_argument("--label", required=True, help="name for this run's results")
     parser.add_argument("--baseline", default="baseline", help="label of the reference run")
+    parser.add_argument("--task", action="append", help="run only this sample task (repeatable)")
     parser.add_argument("--tasks", type=Path, default=HERE / "tasks")
     parser.add_argument("--results", type=Path, default=HERE / "results")
     args = parser.parse_args()
@@ -132,8 +134,15 @@ def main():
     if not (skill / "shogun.py").is_file():
         parser.exit(2, f"run.py: {skill} has no shogun.py\n")
     tasks = sorted(path for path in args.tasks.iterdir() if (path / "task.md").is_file())
-    if (args.results / args.label).exists():
-        parser.exit(2, f"run.py: {args.results / args.label} already exists; remove it to run again\n")
+    if args.task:
+        unknown = set(args.task) - {task.name for task in tasks}
+        if unknown:
+            parser.exit(2, f"run.py: unknown task {', '.join(sorted(unknown))}\n")
+    selected = [task for task in tasks if not args.task or task.name in args.task]
+    existing = [str(args.results / args.label / task.name) for task in selected
+                if (args.results / args.label / task.name).exists()]
+    if existing:
+        parser.exit(2, f"run.py: {', '.join(existing)} already exists; move it away to run again\n")
     if args.label != args.baseline:
         baseline = records(args.results, args.baseline, tasks)
         bad = [f"{name}: {(found or {}).get('reason', 'not recorded')}"
@@ -142,7 +151,7 @@ def main():
             parser.exit(2, f"run.py: record a valid '{args.baseline}' run first, no calls were made. "
                            f"Invalid or missing: {'; '.join(bad)}\n")
     summary = {"label": args.label, "skill": revision(skill), "tasks": {}}
-    for task in tasks:
+    for task in selected:
         out = args.results / args.label / task.name
         record = run_task(task, skill, out)
         record["skill"] = summary["skill"]
