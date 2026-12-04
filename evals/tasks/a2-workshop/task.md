@@ -1,0 +1,1 @@
+Plan a two-hour volunteer workshop for our neighbourhood food bank. The workshop should settle how we handle the Saturday pickup rush. It must end with a recorded decision and a named owner for that decision.

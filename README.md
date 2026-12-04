@@ -68,6 +68,7 @@ The directory contains the task, your answers, source copies and review status. 
 ## Development
 
 - Run `make test` to test both roles with simulated model responses.
+- To compare two versions of the skill, record a baseline with `make eval SKILL=<skill folder> LABEL=baseline`, then a candidate with another label. Each run drafts the two sample tasks in `evals/tasks/` and asks a fresh reader, with no tools, which questions each plan leaves open: 4 live model calls, never run in CI. `python3 evals/compare.py baseline candidate` checks that both runs drafted every sample task from the same files, then writes a sheet that shows each pair of plans as X and Y. Fill in the verdict lines at the end of the sheet, then run it again with `--reveal`. Results stay in the git-ignored `evals/results/`.
 - Read the [skill instructions](.claude/skills/shogun/SKILL.md) or inspect the [Python helper](.claude/skills/shogun/shogun.py).
 - To preview the guide, run `python3 -m http.server 8000 --directory site`. Open `http://localhost:8000/`.
 - To publish the committed guide, run `make publish-site`. This updates `gh-pages`.

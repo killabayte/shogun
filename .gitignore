@@ -1,3 +1,4 @@
 .shogun/
 __pycache__/
 *.pyc
+evals/results/
