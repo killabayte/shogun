@@ -24,6 +24,8 @@ if role == "claude":
     (base / "claude-env").write_text(json.dumps(os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")))
 for event in payload.pop("events", []):
     print(json.dumps(event), flush=True)
+if "exit" in payload:
+    sys.exit(payload["exit"])
 if "error" in payload:
     if role == "claude":
         print(json.dumps({"result":payload["error"]}))
@@ -556,7 +558,7 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual([line["item"] for line in lines[1:]],
                          [None, "command_execution", "command_execution", "agent_message",
                           "todo_list", "error", "collab_tool_call", None])
-        self.assertTrue(all(set(line) <= {"t", "type", "item", "attempt"} for line in lines))
+        self.assertTrue(all(set(line) <= {"t", "m", "type", "item", "attempt", "call"} for line in lines))
         archive, = self.archives("review")
         self.assertEqual(json.loads(archive.read_text())["tool_actions"], 2)
         progress = self.cli("progress", self.run)
@@ -591,6 +593,56 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual(log.read_text().count('"attempt.started"'), 2)
         progress = self.cli("progress", self.run)
         self.assertEqual((progress["attempt"], progress["tool_actions"]), (2, 1))
+
+    def test_a_failed_call_reports_codex_reason_but_logs_metadata_only(self):
+        (self.run / "plan.md").write_text("Draft")
+        for event in [{"type": "turn.failed", "error": {"message": "Quota exhausted for gpt-6.2-astra"}},
+                      {"type": "error", "message": "Stream disconnected: quota exhausted"}]:
+            self.reply("codex", events=[event], exit=1)
+            self.assertIn("uota exhausted", self.cli("review", self.run, ok=False))
+        log, = (self.run / "history").glob("review-*.progress.jsonl")
+        self.assertNotIn("uota", log.read_text())
+        self.assertEqual([line["type"] for line in map(json.loads, log.read_text().splitlines())],
+                         ["attempt.started", "turn.failed", "attempt.started", "error"])
+
+    def test_progress_while_a_log_is_being_created(self):
+        history = self.run / "history"
+        history.mkdir()
+        log = history / "review-0123.progress.jsonl"
+        log.write_text("")
+        self.assertEqual(self.cli("progress", self.run), {"status": "starting"})
+        log.write_text('{"t": 1, "m": 1, "type": "attempt.st')
+        self.assertEqual(self.cli("progress", self.run), {"status": "starting"})
+        log.write_text(json.dumps({"t": 1, "m": 1, "type": "attempt.started", "attempt": 1, "call": 1}) + "\n")
+        progress = self.cli("progress", self.run)
+        self.assertEqual((progress["status"], progress["attempt"], progress["role"]),
+                         ("running_or_failed", 1, "review"))
+
+    def test_progress_ignores_wall_clock_changes(self):
+        import time
+        history = self.run / "history"
+        history.mkdir()
+        wall, steady = time.time(), time.clock_gettime(time.CLOCK_MONOTONIC)
+        def write(name, call, events):
+            lines = [{"type": "attempt.started", "attempt": 1, "call": call, **events[0]}] + events[1:]
+            (history / name).write_text("".join(json.dumps(line) + "\n" for line in lines))
+        # The finished review was logged with a wall clock far ahead of the active consult's.
+        write("review-old.progress.jsonl", 1, [{"t": wall + 5000, "m": steady - 100},
+                                               {"t": wall + 5010, "m": steady - 90, "type": "turn.completed"}])
+        (history / "review-old.json").write_text("{}")
+        write("consult-new.progress.jsonl", 2, [{"t": wall - 5000, "m": steady - 30},
+                                                {"t": wall - 4990, "m": steady - 20, "type": "item.completed",
+                                                 "item": "web_search"}])
+        os.utime(history / "review-old.progress.jsonl", (wall + 5000, wall + 5000))
+        progress = self.cli("progress", self.run)
+        self.assertEqual((progress["status"], progress["role"], progress["call"], progress["tool_actions"]),
+                         ("running_or_failed", "consult", 2, 1))
+        self.assertTrue(29 <= progress["elapsed_seconds"] <= 40, progress)
+        self.assertTrue(19 <= progress["seconds_since_last_event"] <= 30, progress)
+        self.reply("codex", feedback="Next answer", requests=[])
+        self.cli("consult", self.run, stdin="Another question")
+        latest = self.cli("progress", self.run)
+        self.assertEqual((latest["status"], latest["role"], latest["call"]), ("answered", "consult", 3))
 
     def test_draft_child_gets_the_requested_effort_only(self):
         self.env["CLAUDE_CODE_EFFORT_LEVEL"] = "low"
