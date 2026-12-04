@@ -113,6 +113,8 @@ class ShogunTest(unittest.TestCase):
             self.assertNotIn("--ignore-user-config", argv)
             self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
             self.assertIn("A plan is the set of decisions an executor cannot make alone.", prompt)
+            self.assertIn("Write every text field in English, unless context.md records another file language", prompt)
+            self.assertNotIn("in the user's language", prompt)
             if role == "codex":
                 self.assertIn("Unlikely misuse that the plan's non-goals leave out is low at most.", prompt)
                 self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
@@ -125,6 +127,27 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual((self.run / "plan.md").read_text(), "# draft 3")
         source.write_text("The compatibility requirement changed.")
         self.assertEqual(self.cli("status", self.run)["status"], "draft")
+
+    def test_context_seed_and_language_check(self):
+        context = (self.run / "context.md").read_text()
+        for heading in ["Binding sources", "Background", "Clarifications (exact, in English)",
+                        "Author's responses to findings", "Open questions"]:
+            self.assertIn(f"## {heading}\n", context)
+        self.reply("codex", feedback="Checked", requests=[])
+        self.cli("consult", self.run, stdin="What applies?")
+        self.assertIn("Write every text field in English", self.calls()[-1][2])
+        self.assertNotIn("in the user's language", self.calls()[-1][2])
+        check = [sys.executable, "-I", str(ROOT / "tests" / "language_check.py"), str(self.run)]
+        russian = "\u041d\u0435 \u0431\u043e\u043b\u0435\u0435 20 \u0443\u0447\u0430\u0441\u0442\u043d\u0438\u043a\u043e\u0432."
+        (self.run / "sources" / "brief.md").write_text(russian)
+        (self.run / "plan.md").write_text("(Translated from Russian by the author.) At most 20 participants.")
+        self.assertEqual(subprocess.run(check, capture_output=True).returncode, 0)
+        (self.run / "plan.md").write_text(russian)
+        (self.run / "history" / "note.json").write_text(json.dumps({"feedback": russian}))
+        result = subprocess.run(check, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("plan.md", result.stdout)
+        self.assertIn("note.json", result.stdout)
 
     def test_missing_data_in_both_roles(self):
         self.reply("claude", plan="", message="Missing evidence", requests=["Grant access to RFC 14"])
