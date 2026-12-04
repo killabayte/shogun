@@ -16,7 +16,7 @@ Use the bundled helper via `python3 "${CLAUDE_SKILL_DIR}/shogun.py"`. If the cli
 
 1. **Start or continue.**
    - New task: call `init` with the original request on stdin, as data. Keep its meaning intact. If it is not in English, pass an exact, marked English translation. Honor explicit choices with `--planner`, `--planner-effort`, `--reviewer`, `--reviewer-effort`.
-   - Continuation: reuse the run path and call `status RUN`.
+   - Continuation: reuse the run path and call `status RUN`. Apply any model or effort change the user asks for in `RUN/settings.json` before choosing the author.
    - `init` seeds `RUN/context.md` with headings. Fill them with the binding sources, relevant earlier conversation, attachments and decisions, and the user's exact clarifications.
    - Before the first draft, look in the supplied material first. Then ask at most three questions, in one message, and only those that change scope, order or acceptance. Settle everything else as marked assumptions the user can override. Record the answers under Clarifications.
 2. **Research freely.**
@@ -27,8 +27,8 @@ Use the bundled helper via `python3 "${CLAUDE_SKILL_DIR}/shogun.py"`. If the cli
    - When a document, permission, dataset, tool or decision seems missing, try the available paths, then ask the user for the smallest concrete addition and explain which decision it affects. Save the question under Open questions, pause, and continue the same run with the answer. Never ask for credential values.
 3. **Write the draft.**
    - Read `plan-standard.md` next to this file and follow it when writing `RUN/plan.md`. The `draft` and `review` commands include the standard automatically.
-   - Check the effort of this turn with one Bash command: `echo $CLAUDE_EFFORT`. If it prints nothing, use `CLAUDE_CODE_EFFORT_LEVEL`; otherwise use this skill's frontmatter effort on the turn that invoked it, or the effort the user selected later. Record the result in context.
-   - If this session's model and effort match `planner_effort` and the planner in `RUN/settings.json`, write the plan yourself. On a known mismatch, call `draft RUN`. If the effort is unknown, write it yourself, record the assumed effort, and tell the user once.
+   - Find this turn's effort, in this order: the value `echo $CLAUDE_EFFORT` prints; if empty, `CLAUDE_CODE_EFFORT_LEVEL` when set; if not, this skill's frontmatter effort on the turn that invoked it, or the effort the user selected on a later turn. Record the result in context.
+   - Compare with the planner and `planner_effort` in `RUN/settings.json`. When both the model and the effort match, write the plan yourself. When either is a known mismatch, call `draft RUN`. When the model matches and the effort is unknown, write it yourself, record the assumed effort, and tell the user once.
    - Keep the same author across revisions. If the selected model or login is unavailable, show the error, ask for access or a replacement, and apply the choice in `RUN/settings.json`. A new author first examines or revises the existing draft.
 4. **Exchange evidence and refine.**
    - Call `review RUN`. Read the full feedback and all open findings. `RUN/history/` holds earlier exchanges and drafts.
@@ -42,4 +42,4 @@ Use the bundled helper via `python3 "${CLAUDE_SKILL_DIR}/shogun.py"`. If the cli
    - Show a card of about 10 lines in the user's language, in plain words: the outcome, decisions that need sign-off, the number of stages, open optional findings, and the next action. The next action is the Niten command for a Git-backed implementation plan, otherwise the owner's first step. Use no internal labels such as decision numbers, finding IDs or codes, and no unexplained terms. Point to `plan.md` for details.
    - Ask the user to rate the plan from 1 to 5, and to name the one change that would raise it a point. Put the rating and comments in `RUN/feedback.md`. A requested change goes into context under Clarifications. Revise the same run, review it again, and offer the handoff only once it is `reviewed` again.
    - If requested, copy the exact reviewed bytes elsewhere. Optional findings can be fixed now with another review, or deferred.
-   - Offer Jira by default for deferred findings, or a local backlog. Each item carries the run and finding ID, the rationale, the plan reference and an acceptance criterion. Create tickets only when the user agrees. Keep returned keys in `RUN/backlog.md`, and check them before a retry. Exporting is separate from readiness.
+   - Offer Jira by default for deferred findings, or a local backlog. Each item carries the run and finding ID, the rationale, the plan reference and an acceptance criterion. Create tickets only when the user agrees. Keep returned keys in `RUN/backlog.md`. Before a retry, check those keys and search Jira for the run and finding ID. Exporting is separate from readiness.
