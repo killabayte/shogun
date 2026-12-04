@@ -286,6 +286,50 @@ class ShogunTest(unittest.TestCase):
         evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
         self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
 
+    def test_consult_answer_is_found_while_a_run_file_is_missing(self):
+        context = self.run / "context.md"
+        self.reply("codex", feedback="Kept despite the lost context", requests=[], delete=str(context))
+        self.assertTrue(self.cli("consult", self.run, stdin="Read RFC-10")["stale_inputs"])
+        status = self.cli("status", self.run)
+        self.assertEqual(status["status"], "needs_input")
+        self.assertIn("Restore the run file", status["requests"][0])
+        self.assertIn("context.md", status["requests"][0])
+        self.assertIsNone(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "Kept despite the lost context")
+
+    def test_consult_answer_is_found_after_an_interrupted_state_write(self):
+        self.reply("codex", feedback="First answer", requests=[])
+        self.cli("consult", self.run, stdin="First question")
+        before = (self.run / "state.json").read_bytes()
+        self.reply("codex", feedback="Second answer", requests=[], during=str(self.run / "context.md"))
+        self.cli("consult", self.run, stdin="Second question")
+        (self.run / "state.json").write_bytes(before)
+        consult = self.cli("status", self.run)["consult"]
+        self.assertEqual(consult["question"], "Second question")
+        self.assertFalse(consult["current"])
+        self.assertEqual(json.loads(Path(consult["evidence"]).read_text())["response"]["feedback"],
+                         "Second answer")
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_replayed_consult_with_a_blank_request_is_rejected(self):
+        self.reply("codex", feedback="Valid answer", requests=["Attach the matrix"])
+        self.cli("consult", self.run, stdin="First question")
+        before = (self.run / "state.json").read_bytes()
+        self.reply("codex", feedback="Answer from an older helper", requests=[])
+        legacy = Path(self.cli("consult", self.run, stdin="Second question")["evidence"])
+        entry = json.loads(legacy.read_text())
+        entry["response"]["requests"] = ["  "]
+        del entry["archived_at"]
+        legacy.write_text(json.dumps(entry))
+        (self.run / "state.json").write_bytes(before)
+        self.assertIn("empty research request",
+                      self.cli("consult", self.run, stdin="Second question", ok=False))
+        self.assertEqual(len(self.calls()), 2)
+        consult = self.cli("status", self.run)["consult"]
+        self.assertEqual(consult["question"], "First question")
+        self.assertEqual(consult["requests"], ["Attach the matrix"])
+
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)

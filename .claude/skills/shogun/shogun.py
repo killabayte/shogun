@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from uuid import uuid4
 
 
@@ -112,7 +113,11 @@ def object_shape(value, schema):
         raise ValueError("invalid text or severity in the response")
 
 
-class MissingSource(ValueError):
+class InputUnavailable(ValueError):
+    """A run input cannot be read; the user can restore or replace it."""
+
+
+class MissingSource(InputUnavailable):
     """A previously registered source needs access or a replacement."""
 
 
@@ -149,7 +154,7 @@ def init(args):
     result = {"run": str(run), **settings}
     try:
         packet(run)
-    except (MissingSource, PermissionError) as error:
+    except (InputUnavailable, PermissionError) as error:
         result.update(status="needs_input", requests=[str(error)])
     return result
 
@@ -159,9 +164,13 @@ def fingerprint(data):
 
 
 def packet(run):
-    texts = {name: (run / name).read_bytes().decode("utf-8")
-             for name in ("task.md", "context.md", "plan.md")}
-    settings = read_json(run / "settings.json")
+    try:
+        texts = {name: (run / name).read_bytes().decode("utf-8")
+                 for name in ("task.md", "context.md", "plan.md")}
+        settings = read_json(run / "settings.json")
+    except (OSError, ValueError) as error:
+        raise InputUnavailable(f"Restore the run file that cannot be read ({error}); "
+                               "task.md, context.md, plan.md and settings.json must be UTF-8") from None
     if set(settings) != set(DEFAULTS) or not all(isinstance(s, str) and s.strip()
                                                  for s in settings.values()):
         raise ValueError("settings.json must contain model and effort strings for both roles")
@@ -200,6 +209,11 @@ def merge_review(previous, review):
     return list(ledger.values())
 
 
+def check_requests(reply):
+    if any(not request.strip() for request in reply["requests"]):
+        raise ValueError("Codex returned an empty research request")
+
+
 def invoke(argv, prompt, stdout):
     with tempfile.TemporaryFile(mode="w+b") as errors:
         result = subprocess.run(argv, input=prompt, text=True, encoding="utf-8",
@@ -235,8 +249,8 @@ def call_model(role, data, prompt):
         object_shape(reply, response_schema)
         if not reply["feedback"].strip():
             raise ValueError("empty reviewer feedback")
-        if role == "consult" and any(not request.strip() for request in reply["requests"]):
-            raise ValueError("Codex returned an empty research request")
+        if role == "consult":
+            check_requests(reply)
     else:
         argv = ["claude", "-p", "--model", settings["planner"], "--effort",
                 settings["planner_effort"], "--output-format", "json", "--json-schema",
@@ -259,9 +273,26 @@ def current_review(digest, review, author):
     return digest == review.get("digest") and author.get("message", "") == review.get("author_message", "")
 
 
-def consult_view(state, digest):
-    """The last research answer, and whether it was given for the current inputs."""
+def consult_view(run, state, digest):
+    """The last research answer, and whether it was given for the current inputs.
+
+    state.json names the answer the author last asked for. A consult archive written after it
+    (an interruption before state.json was saved) is newer and takes its place.
+    """
     consult = state.get("consult")
+    newest = None
+    for path in (run / "history").glob("consult-*.json"):
+        try:
+            entry = read_json(path)
+            stamp, requests = entry["archived_at"], entry["response"]["requests"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if isinstance(stamp, int) and (newest is None or stamp > newest[0]):
+            newest = (stamp, {"question": entry.get("question", ""), "requests": requests,
+                              "evidence": str(path), "input_digest": entry["input_digest"],
+                              "recorded_at": stamp})
+    if newest and (not consult or newest[0] > consult.get("recorded_at", 0)):
+        consult = newest[1]
     if not consult:
         return None
     return {**consult, "current": None if digest is None else consult["input_digest"] == digest}
@@ -287,7 +318,7 @@ def status(run, digest, state):
     result = {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
               "feedback": review.get("feedback", ""), "requests": requests,
               "author_message": author.get("message", "")}
-    consult = consult_view(state, digest)
+    consult = consult_view(run, state, digest)
     if consult:
         result["consult"] = consult
     return result
@@ -295,15 +326,18 @@ def status(run, digest, state):
 
 def finish_consult(run, state, entry, captured, fresh, digest):
     """Keep a paid research answer even when the run changed while it was being prepared."""
-    if fresh:
-        save(entry, encode(captured))
     reply = captured["response"]
+    check_requests(reply)
+    if fresh:
+        captured["archived_at"] = time.time_ns()
+        save(entry, encode(captured))
     state["consult"] = {"question": captured.get("question", ""), "requests": reply["requests"],
-                        "evidence": str(entry), "input_digest": digest}
+                        "evidence": str(entry), "input_digest": digest,
+                        "recorded_at": time.time_ns()}
     save(run / "state.json", encode(state))
     try:
         now = packet(run)[1]
-    except (MissingSource, PermissionError):
+    except (InputUnavailable, PermissionError):
         now = None
     return {**reply, "status": "needs_input" if reply["requests"] else "researched",
             "evidence": str(entry), "stale_inputs": now != digest}
@@ -340,9 +374,9 @@ def operate(args):
         state = read_json(run / "state.json")
         try:
             data, digest = packet(run)
-        except (MissingSource, PermissionError) as error:
+        except (InputUnavailable, PermissionError) as error:
             result = {"status": "needs_input", "requests": [str(error)]}
-            consult = consult_view(state, None)
+            consult = consult_view(run, state, None)
             if consult:
                 result["consult"] = consult
             return result
@@ -443,7 +477,7 @@ def main():
     try:
         result = init(args) if args.command == "init" else operate(args)
         print(encode(result))
-    except (MissingSource, PermissionError) as error:
+    except (InputUnavailable, PermissionError) as error:
         print(encode({"status": "needs_input", "requests": [str(error)]}))
     except (OSError, ValueError) as error:
         parser.exit(2, f"shogun: {error}\n")
