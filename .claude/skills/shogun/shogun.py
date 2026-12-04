@@ -302,9 +302,11 @@ def check_requests(reply):
         raise ValueError("Codex returned an empty research request")
 
 
-def failure(argv, code, errors, stdout=""):
+def failure(argv, code, errors, stdout="", diagnostic=""):
     errors.seek(max(0, errors.tell() - 3000))
     detail = errors.read().decode("utf-8", errors="replace").strip()
+    if diagnostic:
+        detail = f"{diagnostic} ({detail})" if detail else diagnostic
     if stdout:
         try:
             envelope = json.loads(stdout)
@@ -337,42 +339,78 @@ def feed(stream, text):
             pass
 
 
-def progress_events(log):
-    """The logged events of the latest attempt in a progress log."""
+def clock():
+    """A system-wide clock that wall-clock adjustments cannot move (POSIX CLOCK_MONOTONIC)."""
+    return round(time.clock_gettime(time.CLOCK_MONOTONIC), 3)
+
+
+def read_events(log):
+    """The complete JSON lines of a progress log; a line still being written is skipped."""
+    try:
+        text = log.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return []
     events = []
-    for line in log.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        if event.get("type") == "attempt.started":
-            events = []
-        events.append(event)
+        if isinstance(event, dict):
+            events.append(event)
     return events
+
+
+def latest_attempt(events):
+    starts = [number for number, event in enumerate(events) if event.get("type") == "attempt.started"]
+    return events[starts[-1]:] if starts else []
+
+
+def failure_message(event, kind):
+    """Codex reports why a turn failed in error.message or turn.failed.error.message."""
+    if kind == "error":
+        message = event.get("message")
+    elif kind == "turn.failed":
+        message = event.get("error", {}).get("message") if isinstance(event.get("error"), dict) else None
+    else:
+        return None
+    return message.strip()[:1500] if isinstance(message, str) and message.strip() else None
 
 
 def stream_events(argv, prompt, log):
     """Run Codex with its JSONL event stream and return the completed tool actions.
 
-    Only metadata reaches the log: receipt time, event type and item type. Commands, file
-    contents and message text are never stored.
+    Only metadata reaches the log: wall time, a monotonic time, the event type and the item
+    type, plus a per-run call number on each attempt marker. Commands, file contents and
+    message text are never stored. A failure reason is kept in memory for the caller.
     """
-    attempt = 1 + (sum(1 for line in log.read_text(encoding="utf-8").splitlines()
-                       if '"attempt.started"' in line) if log.exists() else 0)
-    actions = 0
+    calls = [event.get("call") for other in log.parent.glob("*.progress.jsonl")
+             for event in read_events(other) if event.get("type") == "attempt.started"]
+    call = 1 + max([number for number in calls if isinstance(number, int)], default=0)
+    attempt = 1 + sum(1 for event in read_events(log) if event.get("type") == "attempt.started")
+
+    def line(event):
+        return json.dumps({"t": round(time.time(), 3), "m": clock(), **event}) + "\n"
+
+    marker = line({"type": "attempt.started", "attempt": attempt, "call": call})
+    if not log.exists():
+        save(log, marker)  # created with its first marker, so a reader never sees it empty
+        marker = ""
+    actions, diagnostic = 0, ""
     with log.open("a", encoding="utf-8") as out, tempfile.TemporaryFile(mode="w+b") as errors:
-        def note(event):
-            out.write(json.dumps({"t": round(time.time(), 3), **event}) + "\n")
+        def note(text):
+            out.write(text)
             out.flush()
 
-        note({"type": "attempt.started", "attempt": attempt})
+        if marker:
+            note(marker)
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
                                    text=True, encoding="utf-8", errors="replace")
         writer = threading.Thread(target=feed, args=(process.stdin, prompt), daemon=True)
         writer.start()
-        for line in process.stdout:
+        for raw in process.stdout:
             try:
-                event = json.loads(line)
+                event = json.loads(raw)
             except ValueError:
                 event = None
             kind = event.get("type") if isinstance(event, dict) else None
@@ -380,13 +418,15 @@ def stream_events(argv, prompt, log):
             item_type = item.get("type") if isinstance(item, dict) else None
             kind = kind if isinstance(kind, str) else "unparsed"
             item_type = item_type if isinstance(item_type, str) else None
-            note({"type": kind, "item": item_type})
+            note(line({"type": kind, "item": item_type}))
             if kind == "item.completed" and item_type in TOOL_ITEMS:
                 actions += 1
+            if isinstance(event, dict):
+                diagnostic = failure_message(event, kind) or diagnostic
         writer.join()
         code = process.wait()
         if code:
-            raise failure(argv, code, errors)
+            raise failure(argv, code, errors, diagnostic=diagnostic)
     return actions
 
 
@@ -435,23 +475,32 @@ def call_model(role, data, prompt, log):
 
 
 def progress(run):
-    """How long the latest Codex call has run, without waiting for the run lock."""
-    logs = [(log.stat().st_mtime, log) for log in (run / "history").glob("*.progress.jsonl")]
-    if not logs:
-        return {"status": "no_calls"}
-    log = max(logs)[1]
-    events = progress_events(log)
+    """The latest Codex call's progress, read without waiting for the run lock.
+
+    Calls are ordered by the per-run call number on their attempt markers, and durations use
+    the monotonic clock, so wall-clock adjustments change neither.
+    """
+    latest, logs = None, list((run / "history").glob("*.progress.jsonl"))
+    for log in logs:
+        events = latest_attempt(read_events(log))
+        if events and (latest is None or events[0].get("call", 0) > latest[1][0].get("call", 0)):
+            latest = (log, events)
+    if latest is None:
+        return {"status": "starting" if logs else "no_calls"}
+    log, events = latest
     start, last = events[0], events[-1]
-    entry = log.with_name(log.name[:-len(".progress.jsonl")] + ".json")
-    answered = entry.exists()
+    def at(event):
+        return event.get("m", event.get("t"))
+    answered = log.with_name(log.name[:-len(".progress.jsonl")] + ".json").exists()
     # A finished call reports its duration; a running one, the time so far.
-    now = last["t"] if answered else time.time()
+    now = at(last) if answered else clock()
+    elapsed, quiet = now - at(start), now - at(last)
     return {"status": "answered" if answered else "running_or_failed",
-            "role": log.name.split("-", 1)[0], "attempt": start.get("attempt"),
-            "elapsed_seconds": round(now - start["t"]),
+            "role": log.name.split("-", 1)[0], "attempt": start.get("attempt"), "call": start.get("call"),
+            "elapsed_seconds": round(elapsed) if elapsed >= 0 else None,
             "tool_actions": sum(1 for event in events if event.get("type") == "item.completed"
                                 and event.get("item") in TOOL_ITEMS),
-            "seconds_since_last_event": round(now - last["t"]), "progress_log": str(log)}
+            "seconds_since_last_event": round(quiet) if quiet >= 0 else None, "progress_log": str(log)}
 
 
 def current_review(digest, review, author):
