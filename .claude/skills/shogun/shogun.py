@@ -600,10 +600,15 @@ def finish_draft(run, state, digest):
     return digest
 
 
-def operate(args):
-    run = args.run.resolve()
+def checked_run(path):
+    run = path.resolve()
     if run.parent.name != "plans" or run.parent.parent.name != ".shogun" or not (run / "state.json").is_file():
         raise ValueError("expected a Shogun run directory returned by init")
+    return run
+
+
+def operate(args):
+    run = checked_run(args.run)
     source_paths = [path.absolute() for path in getattr(args, "files", [])]
     os.chdir(run.parents[2])
     with (run / ".lock").open("a") as lock:
@@ -723,7 +728,7 @@ def main():
         if args.command == "init":
             result = init(args)
         elif args.command == "progress":
-            result = progress(args.run.resolve())
+            result = progress(checked_run(args.run))
         else:
             result = operate(args)
         print(encode(result))
