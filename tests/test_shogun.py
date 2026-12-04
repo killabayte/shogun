@@ -2,6 +2,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,8 +20,17 @@ payload = json.loads((base / role).read_text())
 prompt = sys.stdin.read()
 with (base / "calls").open("a") as f:
     print(json.dumps([role, sys.argv[1:], prompt, os.getcwd()]), file=f)
+if role == "claude":
+    (base / "claude-env").write_text(json.dumps(os.environ.get("CLAUDE_CODE_EFFORT_LEVEL")))
+for event in payload.pop("events", []):
+    print(json.dumps(event), flush=True)
+if "exit" in payload:
+    sys.exit(payload["exit"])
 if "error" in payload:
-    print(json.dumps({"result":payload["error"]}))
+    if role == "claude":
+        print(json.dumps({"result":payload["error"]}))
+    else:
+        print(payload["error"], file=sys.stderr)
     sys.exit(1)
 if "during" in payload:
     Path(payload.pop("during")).write_text("new primary evidence")
@@ -62,8 +72,8 @@ class ShogunTest(unittest.TestCase):
         self.task = 'Plan a change. Treat $(touch injected) and "quoted" as text.'
         self.run = Path(self.cli("init", "--reviewer", "requested-reviewer", stdin=self.task)["run"])
 
-    def cli(self, *args, stdin=None, ok=True):
-        result = subprocess.run([sys.executable, str(HELPER), *map(str, args)], cwd=self.project,
+    def cli(self, *args, stdin=None, ok=True, helper=HELPER):
+        result = subprocess.run([sys.executable, str(helper), *map(str, args)], cwd=self.project,
                                 env=self.env, input=stdin, text=True, capture_output=True)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -117,6 +127,8 @@ class ShogunTest(unittest.TestCase):
             self.assertNotIn("--ignore-user-config", argv)
             self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
             if role == "codex":
+                self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+                self.assertIn("--json", argv)
                 self.assertIn("requested-reviewer", argv)
                 self.assertIn('model_reasoning_effort="xhigh"', argv)
             else:
@@ -402,10 +414,11 @@ class ShogunTest(unittest.TestCase):
         source = self.run / "sources" / "matrix.txt"
         source.write_text("version 1")
         broken, calls = [], []
-        def answer(role, data, prompt):
+        def answer(role, data, prompt, log):
             calls.append(role)
             broken.append(True)
-            return {"feedback": "The matrix keeps old clients", "requests": []}
+            return ({"feedback": "The matrix keeps old clients", "requests": []},
+                    {"elapsed_seconds": 0.0, "prompt_bytes": len(prompt), "tool_actions": 0})
         real_stat = Path.stat
         def failing_stat(path, *args, **kwargs):
             if broken and path == source:
@@ -521,6 +534,144 @@ class ShogunTest(unittest.TestCase):
         consult = self.cli("status", self.run)["consult"]
         self.assertEqual(consult["question"], "First question")
         self.assertEqual(consult["requests"], ["Attach the matrix"])
+
+    def test_codex_progress_log_keeps_metadata_only(self):
+        (self.run / "plan.md").write_text("Draft")
+        secret = "PRIVATE-MARKER"
+        command = {"id": "1", "type": "command_execution", "command": f"cat {secret}"}
+        events = [
+            {"type": "thread.started", "thread_id": "t1"},
+            {"type": "item.started", "item": command},
+            {"type": "item.completed", "item": {**command, "aggregated_output": secret, "exit_code": 0}},
+            {"type": "item.completed", "item": {"id": "2", "type": "agent_message", "text": secret}},
+            {"type": "item.completed", "item": {"id": "3", "type": "todo_list", "items": [{"text": secret}]}},
+            {"type": "item.completed", "item": {"id": "4", "type": "error", "message": secret}},
+            {"type": "item.completed", "item": {"id": "5", "type": "collab_tool_call", "prompt": secret}},
+            {"type": "turn.completed", "usage": {"input_tokens": 1}},
+        ]
+        self.assertEqual(self.review(events=events)["status"], "reviewed")
+        log, = (self.run / "history").glob("review-*.progress.jsonl")
+        lines = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(lines), 9)
+        self.assertNotIn(secret, log.read_text())
+        self.assertEqual(lines[0]["type"], "attempt.started")
+        self.assertEqual([line["item"] for line in lines[1:]],
+                         [None, "command_execution", "command_execution", "agent_message",
+                          "todo_list", "error", "collab_tool_call", None])
+        self.assertTrue(all(set(line) <= {"t", "m", "type", "item", "attempt", "call"} for line in lines))
+        archive, = self.archives("review")
+        self.assertEqual(json.loads(archive.read_text())["tool_actions"], 2)
+        progress = self.cli("progress", self.run)
+        self.assertEqual((progress["status"], progress["role"], progress["tool_actions"]),
+                         ("answered", "review", 2))
+        self.assertEqual(progress["seconds_since_last_event"], 0)
+
+    def test_every_new_archive_records_its_cost(self):
+        self.reply("claude", plan="Draft", message="Ready", requests=[])
+        self.cli("draft", self.run)
+        self.review()
+        self.reply("codex", feedback="RFC-10 allows it", requests=[])
+        self.cli("consult", self.run, stdin="What does RFC-10 say?")
+        calls = self.calls()
+        for number, role in enumerate(["draft", "review", "consult"]):
+            entry = json.loads(self.archives(role)[0].read_text())
+            self.assertIsInstance(entry["elapsed_seconds"], float)
+            self.assertEqual(entry["prompt_bytes"], len(calls[number][2].encode()))
+            self.assertEqual(entry["tool_actions"], None if role == "draft" else 0)
+        self.assertFalse(list((self.run / "history").glob("draft-*.progress.jsonl")))
+
+    def test_a_retry_counts_only_its_own_actions(self):
+        (self.run / "plan.md").write_text("Draft")
+        def done(kind):
+            return {"type": "item.completed", "item": {"id": kind, "type": kind}}
+        self.reply("codex", error="Network dropped", events=[done("command_execution")])
+        self.assertIn("Network dropped", self.cli("review", self.run, ok=False))
+        self.assertEqual(self.review(events=[done("web_search")])["status"], "reviewed")
+        archive, = self.archives("review")
+        self.assertEqual(json.loads(archive.read_text())["tool_actions"], 1)
+        log, = (self.run / "history").glob("review-*.progress.jsonl")
+        self.assertEqual(log.read_text().count('"attempt.started"'), 2)
+        progress = self.cli("progress", self.run)
+        self.assertEqual((progress["attempt"], progress["tool_actions"]), (2, 1))
+
+    def test_a_failed_call_reports_codex_reason_but_logs_metadata_only(self):
+        (self.run / "plan.md").write_text("Draft")
+        for event in [{"type": "turn.failed", "error": {"message": "Quota exhausted for gpt-6.2-astra"}},
+                      {"type": "error", "message": "Stream disconnected: quota exhausted"}]:
+            self.reply("codex", events=[event], exit=1)
+            self.assertIn("uota exhausted", self.cli("review", self.run, ok=False))
+        log, = (self.run / "history").glob("review-*.progress.jsonl")
+        self.assertNotIn("uota", log.read_text())
+        self.assertEqual([line["type"] for line in map(json.loads, log.read_text().splitlines())],
+                         ["attempt.started", "turn.failed", "attempt.started", "error"])
+
+    def test_progress_while_a_log_is_being_created(self):
+        history = self.run / "history"
+        history.mkdir()
+        log = history / "review-0123.progress.jsonl"
+        log.write_text("")
+        self.assertEqual(self.cli("progress", self.run), {"status": "starting"})
+        log.write_text('{"t": 1, "m": 1, "type": "attempt.st')
+        self.assertEqual(self.cli("progress", self.run), {"status": "starting"})
+        log.write_text(json.dumps({"t": 1, "m": 1, "type": "attempt.started", "attempt": 1, "call": 1}) + "\n")
+        progress = self.cli("progress", self.run)
+        self.assertEqual((progress["status"], progress["attempt"], progress["role"]),
+                         ("running_or_failed", 1, "review"))
+
+    def test_progress_ignores_wall_clock_changes(self):
+        import time
+        history = self.run / "history"
+        history.mkdir()
+        wall, steady = time.time(), time.clock_gettime(time.CLOCK_MONOTONIC)
+        def write(name, call, events):
+            lines = [{"type": "attempt.started", "attempt": 1, "call": call, **events[0]}] + events[1:]
+            (history / name).write_text("".join(json.dumps(line) + "\n" for line in lines))
+        # The finished review was logged with a wall clock far ahead of the active consult's.
+        write("review-old.progress.jsonl", 1, [{"t": wall + 5000, "m": steady - 100},
+                                               {"t": wall + 5010, "m": steady - 90, "type": "turn.completed"}])
+        (history / "review-old.json").write_text("{}")
+        write("consult-new.progress.jsonl", 2, [{"t": wall - 5000, "m": steady - 30},
+                                                {"t": wall - 4990, "m": steady - 20, "type": "item.completed",
+                                                 "item": "web_search"}])
+        os.utime(history / "review-old.progress.jsonl", (wall + 5000, wall + 5000))
+        progress = self.cli("progress", self.run)
+        self.assertEqual((progress["status"], progress["role"], progress["call"], progress["tool_actions"]),
+                         ("running_or_failed", "consult", 2, 1))
+        self.assertTrue(29 <= progress["elapsed_seconds"] <= 40, progress)
+        self.assertTrue(19 <= progress["seconds_since_last_event"] <= 30, progress)
+        self.reply("codex", feedback="Next answer", requests=[])
+        self.cli("consult", self.run, stdin="Another question")
+        latest = self.cli("progress", self.run)
+        self.assertEqual((latest["status"], latest["role"], latest["call"]), ("answered", "consult", 3))
+
+    def test_draft_child_gets_the_requested_effort_only(self):
+        self.env["CLAUDE_CODE_EFFORT_LEVEL"] = "low"
+        settings = self.run / "settings.json"
+        settings.write_text(json.dumps({**json.loads(settings.read_text()), "planner_effort": "high"}))
+        self.reply("claude", plan="Draft", message="Ready", requests=[])
+        self.cli("draft", self.run)
+        argv = self.calls()[-1][1]
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        self.assertIsNone(json.loads((self.root / "claude-env").read_text()))
+
+    def test_existing_approvals_survive_an_upgrade(self):
+        skill = self.root / "skill copy"
+        shutil.copytree(SKILL, skill, ignore=shutil.ignore_patterns("__pycache__"))
+        helper = skill / "shogun.py"
+        (self.run / "plan.md").write_text("Draft")
+        self.reply("codex", feedback="Approved", findings=[], resolved=[])
+        self.assertEqual(self.cli("review", self.run, helper=helper)["status"], "reviewed")
+        approved = self.state()["review"]["id"]
+        old = "You are the independent expert reviewing a plan"
+        helper.write_text(helper.read_text().replace(old, "You are the upgraded expert reviewing a plan"))
+        self.assertNotIn(old, helper.read_text())
+        self.assertEqual(self.cli("status", self.run, helper=helper)["status"], "reviewed")
+        self.assertEqual(self.cli("review", self.run, helper=helper)["status"], "reviewed")
+        self.assertEqual(self.state()["review"]["id"], approved)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_progress_before_any_call(self):
+        self.assertEqual(self.cli("progress", self.run), {"status": "no_calls"})
 
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:

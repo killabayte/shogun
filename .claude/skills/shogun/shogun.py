@@ -11,6 +11,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from uuid import uuid4
 
 
@@ -19,6 +21,8 @@ DEFAULTS = {
     "reviewer": "gpt-6.2-astra", "reviewer_effort": "xhigh",
 }
 BLOCKING = {"critical", "major", "access"}
+# Item types of completed tool actions in Codex 0.167.0's exec JSONL stream (exec_events.rs).
+TOOL_ITEMS = {"command_execution", "file_change", "mcp_tool_call", "collab_tool_call", "web_search"}
 LEVELS = ["critical", "major", "medium", "low", "info", "access"]
 
 
@@ -298,37 +302,149 @@ def check_requests(reply):
         raise ValueError("Codex returned an empty research request")
 
 
-def invoke(argv, prompt, stdout):
+def failure(argv, code, errors, stdout="", diagnostic=""):
+    errors.seek(max(0, errors.tell() - 3000))
+    detail = errors.read().decode("utf-8", errors="replace").strip()
+    if diagnostic:
+        detail = f"{diagnostic} ({detail})" if detail else diagnostic
+    if stdout:
+        try:
+            envelope = json.loads(stdout)
+        except ValueError:
+            envelope = {}
+        if isinstance(envelope, dict) and isinstance(envelope.get("result"), str):
+            detail = envelope["result"][:1500] or detail
+    hint = f"Check {argv[0]} login, model availability and permissions."
+    return ValueError(f"{argv[0]} exited {code}: {detail or hint}")
+
+
+def invoke(argv, prompt, stdout, env=None):
     with tempfile.TemporaryFile(mode="w+b") as errors:
         result = subprocess.run(argv, input=prompt, text=True, encoding="utf-8",
-                                stdout=stdout, stderr=errors)
+                                stdout=stdout, stderr=errors, env=env)
         if result.returncode:
-            errors.seek(max(0, errors.tell() - 3000))
-            detail = errors.read().decode("utf-8", errors="replace").strip()
-            if result.stdout:
-                try:
-                    envelope = json.loads(result.stdout)
-                except ValueError:
-                    envelope = {}
-                if isinstance(envelope, dict) and isinstance(envelope.get("result"), str):
-                    detail = envelope["result"][:1500] or detail
-            hint = f"Check {argv[0]} login, model availability and permissions."
-            raise ValueError(f"{argv[0]} exited {result.returncode}: {detail or hint}")
+            raise failure(argv, result.returncode, errors, result.stdout)
         return result.stdout
 
 
-def call_model(role, data, prompt):
+def feed(stream, text):
+    try:
+        stream.write(text)
+    except BrokenPipeError:
+        pass
+    finally:
+        try:
+            stream.close()
+        except BrokenPipeError:
+            pass
+
+
+def clock():
+    """A system-wide clock that wall-clock adjustments cannot move (POSIX CLOCK_MONOTONIC)."""
+    return round(time.clock_gettime(time.CLOCK_MONOTONIC), 3)
+
+
+def read_events(log):
+    """The complete JSON lines of a progress log; a line still being written is skipped."""
+    try:
+        text = log.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return []
+    events = []
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def latest_attempt(events):
+    starts = [number for number, event in enumerate(events) if event.get("type") == "attempt.started"]
+    return events[starts[-1]:] if starts else []
+
+
+def failure_message(event, kind):
+    """Codex reports why a turn failed in error.message or turn.failed.error.message."""
+    if kind == "error":
+        message = event.get("message")
+    elif kind == "turn.failed":
+        message = event.get("error", {}).get("message") if isinstance(event.get("error"), dict) else None
+    else:
+        return None
+    return message.strip()[:1500] if isinstance(message, str) and message.strip() else None
+
+
+def stream_events(argv, prompt, log):
+    """Run Codex with its JSONL event stream and return the completed tool actions.
+
+    Only metadata reaches the log: wall time, a monotonic time, the event type and the item
+    type, plus a per-run call number on each attempt marker. Commands, file contents and
+    message text are never stored. A failure reason is kept in memory for the caller.
+    """
+    calls = [event.get("call") for other in log.parent.glob("*.progress.jsonl")
+             for event in read_events(other) if event.get("type") == "attempt.started"]
+    call = 1 + max([number for number in calls if isinstance(number, int)], default=0)
+    attempt = 1 + sum(1 for event in read_events(log) if event.get("type") == "attempt.started")
+
+    def line(event):
+        return json.dumps({"t": round(time.time(), 3), "m": clock(), **event}) + "\n"
+
+    marker = line({"type": "attempt.started", "attempt": attempt, "call": call})
+    if not log.exists():
+        save(log, marker)  # created with its first marker, so a reader never sees it empty
+        marker = ""
+    actions, diagnostic = 0, ""
+    with log.open("a", encoding="utf-8") as out, tempfile.TemporaryFile(mode="w+b") as errors:
+        def note(text):
+            out.write(text)
+            out.flush()
+
+        if marker:
+            note(marker)
+        process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
+                                   text=True, encoding="utf-8", errors="replace")
+        writer = threading.Thread(target=feed, args=(process.stdin, prompt), daemon=True)
+        writer.start()
+        for raw in process.stdout:
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                event = None
+            kind = event.get("type") if isinstance(event, dict) else None
+            item = event.get("item") if isinstance(event, dict) else None
+            item_type = item.get("type") if isinstance(item, dict) else None
+            kind = kind if isinstance(kind, str) else "unparsed"
+            item_type = item_type if isinstance(item_type, str) else None
+            note(line({"type": kind, "item": item_type}))
+            if kind == "item.completed" and item_type in TOOL_ITEMS:
+                actions += 1
+            if isinstance(event, dict):
+                diagnostic = failure_message(event, kind) or diagnostic
+        writer.join()
+        code = process.wait()
+        if code:
+            raise failure(argv, code, errors, diagnostic=diagnostic)
+    return actions
+
+
+def call_model(role, data, prompt, log):
+    """Ask a provider; return its validated reply and the call's cost metrics."""
     settings = data["settings"]
+    started = time.monotonic()
     if role in {"review", "consult"}:
         response_schema = REVIEW if role == "review" else CONSULT
         with tempfile.TemporaryDirectory() as directory:
             schema = Path(directory) / "schema.json"
             output = Path(directory) / "review.json"
             schema.write_text(encode(response_schema), encoding="utf-8")
-            argv = ["codex", "exec", "--skip-git-repo-check", "--model", settings["reviewer"],
+            argv = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--json",
+                    "--model", settings["reviewer"],
                     "-c", "model_reasoning_effort=" + encode(settings["reviewer_effort"]),
                     "--output-schema", str(schema), "-o", str(output), "-"]
-            invoke(argv, prompt, subprocess.DEVNULL)
+            actions = stream_events(argv, prompt, log)
             reply = read_json(output)
         object_shape(reply, response_schema)
         if not reply["feedback"].strip():
@@ -339,7 +455,9 @@ def call_model(role, data, prompt):
         argv = ["claude", "-p", "--model", settings["planner"], "--effort",
                 settings["planner_effort"], "--output-format", "json", "--json-schema",
                 encode(DRAFT)]
-        response = json.loads(invoke(argv, prompt, subprocess.PIPE))
+        # An inherited CLAUDE_CODE_EFFORT_LEVEL would outrank --effort in the child.
+        env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CODE_EFFORT_LEVEL"}
+        response = json.loads(invoke(argv, prompt, subprocess.PIPE, env))
         if not isinstance(response, dict):
             raise ValueError("Claude returned an invalid response")
         if response.get("is_error") or response.get("subtype") != "success":
@@ -350,7 +468,39 @@ def call_model(role, data, prompt):
             raise ValueError("Claude returned an empty access request")
         if not reply["plan"].strip() and not reply["requests"]:
             raise ValueError("Claude returned neither a draft nor a request for input")
-    return reply
+        actions = None  # claude -p exposes no event stream to count
+    metrics = {"elapsed_seconds": round(time.monotonic() - started, 3),
+               "prompt_bytes": len(prompt.encode("utf-8")), "tool_actions": actions}
+    return reply, metrics
+
+
+def progress(run):
+    """The latest Codex call's progress, read without waiting for the run lock.
+
+    Calls are ordered by the per-run call number on their attempt markers, and durations use
+    the monotonic clock, so wall-clock adjustments change neither.
+    """
+    latest, logs = None, list((run / "history").glob("*.progress.jsonl"))
+    for log in logs:
+        events = latest_attempt(read_events(log))
+        if events and (latest is None or events[0].get("call", 0) > latest[1][0].get("call", 0)):
+            latest = (log, events)
+    if latest is None:
+        return {"status": "starting" if logs else "no_calls"}
+    log, events = latest
+    start, last = events[0], events[-1]
+    def at(event):
+        return event.get("m", event.get("t"))
+    answered = log.with_name(log.name[:-len(".progress.jsonl")] + ".json").exists()
+    # A finished call reports its duration; a running one, the time so far.
+    now = at(last) if answered else clock()
+    elapsed, quiet = now - at(start), now - at(last)
+    return {"status": "answered" if answered else "running_or_failed",
+            "role": log.name.split("-", 1)[0], "attempt": start.get("attempt"), "call": start.get("call"),
+            "elapsed_seconds": round(elapsed) if elapsed >= 0 else None,
+            "tool_actions": sum(1 for event in events if event.get("type") == "item.completed"
+                                and event.get("item") in TOOL_ITEMS),
+            "seconds_since_last_event": round(quiet) if quiet >= 0 else None, "progress_log": str(log)}
 
 
 def current_review(digest, review, author):
@@ -508,10 +658,12 @@ def operate(args):
         entry = history / f"{args.command}-{fingerprint(prompt)}.json"
         fresh = not entry.exists()
         if fresh:
+            reply, metrics = call_model(args.command, data, prompt,
+                                        entry.with_name(entry.stem + ".progress.jsonl"))
             captured = {"role": args.command, "input_digest": digest,
-                        "plan_at_call": data["documents"]["plan.md"],
-                        "response": call_model(args.command, data, prompt),
-                        "settings": data["settings"], "previous_review_id": previous.get("id")}
+                        "plan_at_call": data["documents"]["plan.md"], "response": reply,
+                        "settings": data["settings"], "previous_review_id": previous.get("id"),
+                        **metrics}
             if args.command == "consult":
                 captured["question"] = exchange["question"]
             if args.command == "review":
@@ -559,7 +711,8 @@ def main():
     for name, description in [("draft", "use the explicitly selected Claude planner"),
                               ("review", "send the current draft to the selected Codex reviewer"),
                               ("consult", "ask Codex a research question from stdin, even before a draft"),
-                              ("status", "check the current plan and read the last exchange")]:
+                              ("status", "check the current plan and read the last exchange"),
+                              ("progress", "report the latest Codex call's progress while it runs")]:
         cmd = commands.add_parser(name, help=description)
         cmd.add_argument("run", type=Path)
     source = commands.add_parser("source", help="track local evidence used in a decision")
@@ -567,7 +720,12 @@ def main():
     source.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args()
     try:
-        result = init(args) if args.command == "init" else operate(args)
+        if args.command == "init":
+            result = init(args)
+        elif args.command == "progress":
+            result = progress(args.run.resolve())
+        else:
+            result = operate(args)
         print(encode(result))
     except (InputUnavailable, PermissionError) as error:
         print(encode({"status": "needs_input", "requests": [str(error)]}))
