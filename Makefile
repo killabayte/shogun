@@ -7,6 +7,12 @@ install:
 test:
 	@python3 -m unittest discover -s tests -v
 
+# Live model calls (4 per run): never part of `make test` or CI.
+.PHONY: eval
+eval:
+	@test -n "$(SKILL)" -a -n "$(LABEL)" || { echo "usage: make eval SKILL=<skill folder> LABEL=<name>"; exit 2; }
+	@python3 evals/run.py --skill "$(SKILL)" --label "$(LABEL)"
+
 # Publish just the committed static files; concurrent updates fail a normal fast-forward push.
 .PHONY: publish-site
 publish-site:
