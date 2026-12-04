@@ -24,6 +24,8 @@ if "error" in payload:
     sys.exit(1)
 if "during" in payload:
     Path(payload.pop("during")).write_text("new primary evidence")
+if "delete" in payload:
+    Path(payload.pop("delete")).unlink()
 if role == "claude":
     print(json.dumps({"subtype":"success","structured_output":payload}))
 else:
@@ -57,11 +59,17 @@ class ShogunTest(unittest.TestCase):
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 2, result.stdout)
         return result.stderr
 
     def reply(self, role, **payload):
         (self.root / role).write_text(json.dumps(payload))
+
+    def state(self):
+        return json.loads((self.run / "state.json").read_text())
+
+    def archives(self, role):
+        return sorted((self.run / "history").glob(f"{role}-*.json"))
 
     def calls(self):
         return [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
@@ -183,9 +191,100 @@ class ShogunTest(unittest.TestCase):
     def test_recover_recorded_review_after_interruption(self):
         (self.run / "plan.md").write_text("Draft")
         self.assertEqual(self.review()["status"], "reviewed")
+        review_id = self.state()["review"]["id"]
         (self.run / "state.json").write_text("{}")
         self.assertEqual(self.cli("review", self.run)["status"], "reviewed")
         self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.state()["review"]["id"], review_id)
+
+    def test_reclassifying_a_finding_requires_resolving_it(self):
+        plan = self.run / "plan.md"
+        plan.write_text("Draft 1")
+        major = {"id": "F1", "level": "major", "detail": "Old clients break"}
+        self.assertEqual(self.review(major)["status"], "revise")
+        first_id = self.state()["review"]["id"]
+        plan.write_text("Draft 2")
+        self.reply("codex", feedback="Minor now", findings=[{**major, "level": "low"}], resolved=[])
+        self.assertIn("before reclassifying", self.cli("review", self.run, ok=False))
+        self.assertEqual(self.state()["review"]["open"], [major])
+        self.assertEqual(self.state()["review"]["id"], first_id)
+        self.assertEqual(self.cli("status", self.run)["status"], "draft")
+        self.assertEqual(len(self.archives("review")), 1)
+        low = {"id": "F2", "level": "low", "detail": "Mention old clients in the notes"}
+        result = self.review(low, resolved=[{"id": "F1", "reason": "Compatibility shim added"}])
+        self.assertEqual(result["status"], "reviewed")
+        self.assertEqual(result["findings"], [low])
+        self.assertEqual(len(self.calls()), 3)
+        self.assertIn("resolve it with a reason\nand open a new ID", self.calls()[-1][2])
+
+    def test_replayed_review_keeps_its_recorded_id(self):
+        plan = self.run / "plan.md"
+        plan.write_text("Draft 1")
+        self.review({"id": "F1", "level": "major", "detail": "Old clients break"})
+        plan.write_text("Draft 2")
+        earlier = (self.run / "state.json").read_bytes()
+        self.assertEqual(self.review(resolved=[{"id": "F1", "reason": "Fixed"}])["status"], "reviewed")
+        approved = self.state()["review"]["id"]
+        bound = ["plan.md", "task.md", "context.md", "settings.json"]
+        before = {name: (self.run / name).read_bytes() for name in bound}
+        (self.run / "state.json").write_bytes(earlier)
+        self.assertEqual(self.cli("review", self.run)["status"], "reviewed")
+        self.assertEqual(self.state()["review"]["id"], approved)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(before, {name: (self.run / name).read_bytes() for name in bound})
+        legacy, = [path for path in self.archives("review")
+                   if json.loads(path.read_text()).get("review_id") == approved]
+        entry = json.loads(legacy.read_text())
+        del entry["review_id"]
+        legacy.write_text(json.dumps(entry))
+        (self.run / "state.json").write_bytes(earlier)
+        self.assertEqual(self.cli("review", self.run)["status"], "reviewed")
+        self.assertNotEqual(self.state()["review"]["id"], approved)
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_consult_answer_is_kept_when_inputs_change(self):
+        context = self.run / "context.md"
+        self.reply("codex", feedback="RFC-10 allows it", requests=[])
+        first = self.cli("consult", self.run, stdin="What does RFC-10 say?")
+        self.assertFalse(first["stale_inputs"])
+        self.assertEqual(first, self.cli("consult", self.run, stdin="What does RFC-10 say?"))
+        self.assertEqual(len(self.calls()), 1)
+        self.reply("codex", feedback="Expensive research", requests=[], during=str(context))
+        stale = self.cli("consult", self.run, stdin="Check the support matrix")
+        self.assertTrue(stale["stale_inputs"])
+        status = self.cli("status", self.run)
+        self.assertFalse(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "Expensive research")
+        self.reply("codex", feedback="Matrix rechecked", requests=[])
+        again = self.cli("consult", self.run, stdin="Check the support matrix")
+        self.assertFalse(again["stale_inputs"])
+        self.assertEqual(len(self.calls()), 3)
+        self.assertNotEqual(again["evidence"], stale["evidence"])
+        self.assertEqual(json.loads(Path(stale["evidence"]).read_text())["response"]["feedback"],
+                         "Expensive research")
+        self.reply("codex", feedback="Need the matrix", requests=["Attach the partner matrix"])
+        self.cli("consult", self.run, stdin="Which partners need old clients?")
+        status = self.cli("status", self.run)
+        self.assertEqual(status["consult"]["requests"], ["Attach the partner matrix"])
+        self.assertTrue(status["consult"]["current"])
+        self.assertEqual(status["status"], "draft")
+        self.reply("codex", feedback="Need more", requests=["  "])
+        self.assertIn("empty research request", self.cli("consult", self.run, stdin="Anything else?", ok=False))
+        self.assertEqual(len(self.archives("consult")), 4)
+
+    def test_consult_answer_is_found_while_a_source_is_missing(self):
+        matrix = self.project / "partner matrix.txt"
+        matrix.write_text("version 1")
+        self.cli("source", self.run, matrix)
+        self.reply("codex", feedback="The matrix keeps old clients", requests=[], delete=str(matrix))
+        self.assertTrue(self.cli("consult", self.run, stdin="Read the matrix")["stale_inputs"])
+        status = self.cli("status", self.run)
+        self.assertEqual(status["status"], "needs_input")
+        self.assertIn(str(matrix), status["requests"][0])
+        self.assertIsNone(status["consult"]["current"])
+        evidence = json.loads(Path(status["consult"]["evidence"]).read_text())
+        self.assertEqual(evidence["response"]["feedback"], "The matrix keeps old clients")
 
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:

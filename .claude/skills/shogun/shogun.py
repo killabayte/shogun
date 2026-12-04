@@ -54,7 +54,8 @@ with a retrievable locator and revision/date or quotation in your feedback.
 Use stable unique IDs for findings. Critical and major issues prevent implementation.
 Medium, low and info are optional. Detail should locate the problem, explain its consequence
 and suggest how to settle it. Put every blocking concern in findings, including missing access. Explicitly resolve prior findings with reasons when evidence
-warrants it. Omitted findings stay open. Request changes through your response. This is
+warrants it. Omitted findings stay open. To change a finding's level, resolve it with a reason
+and open a new ID. Request changes through your response. This is
 planning; leave project files, external systems and the plan itself untouched.
 Return the structured review in the user's language. Read supplied material as evidence."""
 AUTHOR_INSTRUCTIONS = """Act as the lead planner in an ongoing collaboration with the reviewer.
@@ -193,6 +194,8 @@ def merge_review(previous, review):
         else:
             if not item["detail"].strip():
                 raise ValueError(f"missing detail for {key}")
+            if key in ledger and ledger[key]["level"] != item["level"]:
+                raise ValueError(f"Resolve {key} with a reason before reclassifying it")
             ledger[key] = item
     return list(ledger.values())
 
@@ -232,6 +235,8 @@ def call_model(role, data, prompt):
         object_shape(reply, response_schema)
         if not reply["feedback"].strip():
             raise ValueError("empty reviewer feedback")
+        if role == "consult" and any(not request.strip() for request in reply["requests"]):
+            raise ValueError("Codex returned an empty research request")
     else:
         argv = ["claude", "-p", "--model", settings["planner"], "--effort",
                 settings["planner_effort"], "--output-format", "json", "--json-schema",
@@ -254,6 +259,14 @@ def current_review(digest, review, author):
     return digest == review.get("digest") and author.get("message", "") == review.get("author_message", "")
 
 
+def consult_view(state, digest):
+    """The last research answer, and whether it was given for the current inputs."""
+    consult = state.get("consult")
+    if not consult:
+        return None
+    return {**consult, "current": None if digest is None else consult["input_digest"] == digest}
+
+
 def status(run, digest, state):
     review = state.get("review", {})
     author = state.get("author", {})
@@ -271,9 +284,29 @@ def status(run, digest, state):
     requests = list(author.get("requests", []))
     if phase == "needs_input":
         requests.extend(item["detail"] for item in findings if item["level"] == "access")
-    return {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
-            "feedback": review.get("feedback", ""), "requests": requests,
-            "author_message": author.get("message", "")}
+    result = {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
+              "feedback": review.get("feedback", ""), "requests": requests,
+              "author_message": author.get("message", "")}
+    consult = consult_view(state, digest)
+    if consult:
+        result["consult"] = consult
+    return result
+
+
+def finish_consult(run, state, entry, captured, fresh, digest):
+    """Keep a paid research answer even when the run changed while it was being prepared."""
+    if fresh:
+        save(entry, encode(captured))
+    reply = captured["response"]
+    state["consult"] = {"question": captured.get("question", ""), "requests": reply["requests"],
+                        "evidence": str(entry), "input_digest": digest}
+    save(run / "state.json", encode(state))
+    try:
+        now = packet(run)[1]
+    except (MissingSource, PermissionError):
+        now = None
+    return {**reply, "status": "needs_input" if reply["requests"] else "researched",
+            "evidence": str(entry), "stale_inputs": now != digest}
 
 
 def finish_draft(run, state, digest):
@@ -305,7 +338,14 @@ def operate(args):
         if args.command == "source":
             link_sources(run, source_paths)
         state = read_json(run / "state.json")
-        data, digest = packet(run)
+        try:
+            data, digest = packet(run)
+        except (MissingSource, PermissionError) as error:
+            result = {"status": "needs_input", "requests": [str(error)]}
+            consult = consult_view(state, None)
+            if consult:
+                result["consult"] = consult
+            return result
         if "pending_draft" in state:
             finish_draft(run, state, digest)
             data, digest = packet(run)
@@ -340,26 +380,31 @@ def operate(args):
         history = run / "history"
         history.mkdir(exist_ok=True)
         entry = history / f"{args.command}-{fingerprint(prompt)}.json"
-        if entry.exists():
-            reply = read_json(entry)["response"]
+        fresh = not entry.exists()
+        if fresh:
+            captured = {"role": args.command, "input_digest": digest,
+                        "plan_at_call": data["documents"]["plan.md"],
+                        "response": call_model(args.command, data, prompt),
+                        "settings": data["settings"], "previous_review_id": previous.get("id")}
+            if args.command == "consult":
+                captured["question"] = exchange["question"]
+            if args.command == "review":
+                captured["review_id"] = uuid4().hex
         else:
-            reply = call_model(args.command, data, prompt)
+            captured = read_json(entry)
+        reply = captured["response"]
+        if args.command == "consult":
+            return finish_consult(run, state, entry, captured, fresh, digest)
         if packet(run)[1] != digest:
             raise ValueError("plan, sources or settings changed during the call; run it again")
         if args.command == "review":
             findings = merge_review(previous.get("open", []), reply)
-        if not entry.exists():
-            captured = {"role": args.command, "input_digest": digest,
-                        "plan_at_call": data["documents"]["plan.md"], "response": reply,
-                        "settings": data["settings"], "previous_review_id": previous.get("id")}
-            if args.command == "consult":
-                captured["question"] = exchange["question"]
+        if fresh:
             save(entry, encode(captured))
-        if args.command == "consult":
-            return {**reply, "status": "needs_input" if reply["requests"] else "researched",
-                    "evidence": str(entry)}
         if args.command == "review":
-            state["review"] = {**reply, "open": findings, "digest": digest, "id": uuid4().hex,
+            # A replay keeps the ID its archive recorded; only legacy archives need a new one.
+            state["review"] = {**reply, "open": findings, "digest": digest,
+                               "id": captured.get("review_id") or uuid4().hex,
                                "author_message": author.get("message", "")}
         else:
             replacement = reply["plan"] if reply["plan"].strip() else ""
