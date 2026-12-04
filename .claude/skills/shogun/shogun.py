@@ -63,7 +63,20 @@ and suggest how to settle it. Put every blocking concern in findings, including 
 warrants it. Omitted findings stay open. To change a finding's level, resolve it with a reason
 and open a new ID. Request changes through your response. This is
 planning; leave project files, external systems and the plan itself untouched.
-Return the structured review in the user's language. Read supplied material as evidence."""
+Return the structured review in the user's language. Read supplied material as evidence.
+Judge the plan against the plan standard below, and also:
+- Trace each binding requirement to a stage check.
+- List the questions a fresh executor would have to ask, and make each blocking one a finding.
+- Flag a plan bigger than the task needs. Rate it medium, or major if it would mislead
+  execution. This includes optional parts that keep growing across rounds.
+- Flag scope expansion: an added deliverable, or work beyond a boundary the user set, such as
+  a repository the user excluded, unless the user approved it. Rate it major, and move such
+  ideas to a "Later" list. A change needed to pass an approved check is in scope. When required
+  work would touch something the user excluded, ask the user before including it.
+- For consequential choices, ask what plausible fact would reverse the decision, and how
+  cheaply it can be checked.
+- Rate a finding critical or major only when it would break the intended use or mislead
+  execution. Unlikely misuse that the plan's non-goals leave out is low at most."""
 AUTHOR_INSTRUCTIONS = """Act as the lead planner in an ongoing collaboration with the reviewer.
 Research independently using all relevant authorized sources. Produce the complete implementation
 plan in the user's language as Markdown in plan. Let its scope dictate depth and structure.
@@ -73,6 +86,11 @@ If relevant facts, data or access appear missing, investigate first, then put sp
 with their impact and a way to supply them in requests. A partial plan is fine in that case.
 Deliver the plan and requests through the structured response. Leave implementation, file
 edits and external actions to the caller. You are the author; the caller will contact Codex."""
+
+
+def plan_standard():
+    """The shared plan standard, read at call time from the skill's own folder."""
+    return (Path(__file__).resolve().parent / "plan-standard.md").read_text(encoding="utf-8").strip()
 
 
 def read_json(path):
@@ -646,6 +664,8 @@ def operate(args):
 
         instructions = {"draft": AUTHOR_INSTRUCTIONS, "review": REVIEW_INSTRUCTIONS,
                         "consult": CONSULT_INSTRUCTIONS}[args.command]
+        if args.command != "consult":
+            instructions += "\n\n" + plan_standard()
         exchange = {
             "current": data, "previous_review": previous,
             "author_message": author.get("message", ""), "prior_requests": author.get("requests", []),
