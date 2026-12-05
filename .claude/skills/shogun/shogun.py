@@ -170,6 +170,23 @@ def link_sources(run, paths):
         link.symlink_to(target)
 
 
+def session_effort():
+    """The current Claude Code session's effort, in SKILL.md step 3's order; `high` when unknown."""
+    for name in ("CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL"):
+        if os.getenv(name, "").strip():
+            return os.environ[name].strip()
+    try:
+        text = (Path(__file__).resolve().parent / "SKILL.md").read_text(encoding="utf-8")
+    except OSError:
+        return "high"
+    if text.startswith("---\n"):
+        for line in text.split("\n---", 1)[0].splitlines()[1:]:
+            key, _, value = line.partition(":")
+            if key.strip() == "effort" and value.strip():
+                return value.strip()
+    return "high"
+
+
 def init(args):
     task = sys.stdin.read()
     if not task.strip():
@@ -181,6 +198,8 @@ def init(args):
     (run / "sources").mkdir()
     settings = {key: getattr(args, key) or os.getenv("SHOGUN_" + key.upper()) or default
                 for key, default in DEFAULTS.items()}
+    if settings["planner_effort"] == "inherit":
+        settings["planner_effort"] = session_effort()  # pinned for the whole run
     for name, value in [("task.md", task), ("context.md", CONTEXT_SEED), ("plan.md", ""),
                         ("settings.json", encode(settings)), ("state.json", "{}")]:
         save(run / name, value)
@@ -822,7 +841,8 @@ def main():
     start = commands.add_parser("init", help="open a plan with the original task from stdin")
     start.add_argument("--source", type=Path, action="append", default=[], help="local file to track")
     for key in DEFAULTS:
-        start.add_argument("--" + key.replace("_", "-"))
+        start.add_argument("--" + key.replace("_", "-"),
+                           help="`inherit` = this session's effort" if key == "planner_effort" else None)
     for name, description in [("draft", "use the explicitly selected Claude planner"),
                               ("review", "send the current draft to the selected Codex reviewer"),
                               ("consult", "ask Codex a research question from stdin, even before a draft"),
