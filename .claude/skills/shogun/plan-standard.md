@@ -35,5 +35,23 @@ Ask them, or settle them as marked assumptions, before review.
 
 ## Size
 
+- Keep the length proportional to the task. For a small change (a few files, one stage, one pull request), aim for about one page, roughly 500 words: one outcome, the affected files, the decisive checks, and non-goals and assumptions in a line each.
+- State each rule, requirement and decision once, then refer back to it.
+- Expand only for a consequential decision: one that is hard to undo, affects existing users or data, or was chosen over a real alternative.
 - Split stages only where a reviewer could accept one and reject its neighbour.
-- Keep the length proportional to the task. Leave out a part rather than fill it with nothing.
+- Leave out a part rather than fill it with nothing.
+- Reviewers raise length only when it hides or repeats a decision. They do not ask a small plan for sections it does not need.
+
+## Example: a small change
+
+```markdown
+# Shorten the status output
+
+Outcome: `tool status` prints one line per run, so a user can scan many runs at once.
+Non-goals: the JSON output is unchanged. Assumption (override if wrong): a run without a title shows its ID.
+
+## Stage 1: One line per run
+Files: `tool.py` (`status()`), `tests/test_tool.py`.
+Check: run `python3 tool.py status` with two runs. Expect: two lines, each `<id> <state>`.
+Check: run `make test`. Expect: all tests pass.
+```
