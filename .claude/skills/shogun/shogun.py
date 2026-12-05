@@ -402,8 +402,34 @@ def failure_message(event, kind):
     return message.strip()[:1500] if isinstance(message, str) and message.strip() else None
 
 
+TOKEN_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens")
+
+
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def codex_tokens(usages):
+    """Sum each counter over a call's turn.completed usage; None when any turn lacks it."""
+    return {key: sum(u[key] for u in usages) if usages and all(isinstance(u, dict) and number(u.get(key))
+                                                               for u in usages) else None
+            for key in TOKEN_KEYS}
+
+
+def claude_tokens(response):
+    """Whole-draft tokens from modelUsage (which includes subagents); None when unreported."""
+    entries = response.get("modelUsage")
+    entries = list(entries.values()) if isinstance(entries, dict) and entries else []
+    def total(*keys):
+        if not entries or not all(isinstance(e, dict) and all(number(e.get(k)) for k in keys) for e in entries):
+            return None
+        return sum(e[k] for e in entries for k in keys)
+    return {"input_tokens": total("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens"),
+            "cached_input_tokens": total("cacheReadInputTokens"), "output_tokens": total("outputTokens")}
+
+
 def stream_events(argv, prompt, log):
-    """Run Codex with its JSONL event stream and return the completed tool actions.
+    """Run Codex with its JSONL event stream; return the completed tool actions and tokens.
 
     Only metadata reaches the log: wall time, a monotonic time, the event type and the item
     type, plus a per-run call number on each attempt marker. Commands, file contents and
@@ -421,7 +447,7 @@ def stream_events(argv, prompt, log):
     if not log.exists():
         save(log, marker)  # created with its first marker, so a reader never sees it empty
         marker = ""
-    actions, diagnostic = 0, ""
+    actions, diagnostic, usages = 0, "", []
     with log.open("a", encoding="utf-8") as out, tempfile.TemporaryFile(mode="w+b") as errors:
         def note(text):
             out.write(text)
@@ -446,13 +472,15 @@ def stream_events(argv, prompt, log):
             note(line({"type": kind, "item": item_type}))
             if kind == "item.completed" and item_type in TOOL_ITEMS:
                 actions += 1
+            if kind == "turn.completed":
+                usages.append(event.get("usage"))
             if isinstance(event, dict):
                 diagnostic = failure_message(event, kind) or diagnostic
         writer.join()
         code = process.wait()
         if code:
             raise failure(argv, code, errors, diagnostic=diagnostic)
-    return actions
+    return actions, codex_tokens(usages)
 
 
 def call_model(role, data, prompt, log):
@@ -469,7 +497,7 @@ def call_model(role, data, prompt, log):
                     "--model", settings["reviewer"],
                     "-c", "model_reasoning_effort=" + encode(settings["reviewer_effort"]),
                     "--output-schema", str(schema), "-o", str(output), "-"]
-            actions = stream_events(argv, prompt, log)
+            actions, tokens = stream_events(argv, prompt, log)
             reply = read_json(output)
         object_shape(reply, response_schema)
         if not reply["feedback"].strip():
@@ -494,8 +522,9 @@ def call_model(role, data, prompt, log):
         if not reply["plan"].strip() and not reply["requests"]:
             raise ValueError("Claude returned neither a draft nor a request for input")
         actions = None  # claude -p exposes no event stream to count
+        tokens = claude_tokens(response)
     metrics = {"elapsed_seconds": round(time.monotonic() - started, 3),
-               "prompt_bytes": len(prompt.encode("utf-8")), "tool_actions": actions}
+               "prompt_bytes": len(prompt.encode("utf-8")), "tool_actions": actions, **tokens}
     return reply, metrics
 
 
@@ -530,6 +559,60 @@ def progress(run):
 
 def current_review(digest, review, author):
     return digest == review.get("digest") and author.get("message", "") == review.get("author_message", "")
+
+
+COUNTERS = ("elapsed_seconds", "tool_actions") + TOKEN_KEYS
+
+
+def group_stats(calls, keys=COUNTERS):
+    """Sum each counter over the calls that recorded it, with how many did."""
+    group = {"calls": len(calls)}
+    for key in keys:
+        known = [call[key] for call in calls if number(call.get(key))]
+        group[key] = {"value": round(sum(known), 3) if known else None, "measured": len(known)}
+    return group
+
+
+def stats_text(groups):
+    """One plain line per group, for example `reviews 2: time 3m 47s, actions 60, ...`."""
+    def duration(seconds):
+        minutes, seconds = divmod(round(seconds), 60)
+        return f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+    def shown(group, key, form):
+        counter = group[key]
+        if not counter["measured"]:
+            return "n/a"
+        text = form(counter["value"])
+        if counter["measured"] < group["calls"]:
+            text += f" ({counter['measured']} of {group['calls']} measured)"
+        return text
+    def line(group):
+        count = lambda value: f"{round(value):,}"
+        text = f"time {shown(group, 'elapsed_seconds', duration)}, actions {shown(group, 'tool_actions', count)}"
+        if "input_tokens" in group:
+            text += (f", tokens in {shown(group, 'input_tokens', count)}, cached "
+                     f"{shown(group, 'cached_input_tokens', count)}, out {shown(group, 'output_tokens', count)}")
+        return text
+    lines = [f"{name} {group['calls']}: {line(group)}" for name, group in groups.items() if name != "total"]
+    total = groups["total"]
+    return "\n".join(lines + [f"total {total['calls']} completed calls, {line(total)}"])
+
+
+def stats(run):
+    """Completed calls per role with time, actions and tokens, read without the run lock."""
+    calls = {}
+    for path in sorted((run / "history").glob("*.json")):
+        try:
+            entry = read_json(path)
+            role = entry["role"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if role in {"draft", "review", "consult"}:
+            calls.setdefault(role, []).append(entry)
+    groups = {role + "s": group_stats(calls[role]) for role in ("draft", "review", "consult") if role in calls}
+    # Claude and Codex count tokens differently, so the run total leaves tokens out.
+    groups["total"] = group_stats([call for role in calls.values() for call in role], COUNTERS[:2])
+    return groups
 
 
 def consult_archives(run):
@@ -744,9 +827,12 @@ def main():
                               ("review", "send the current draft to the selected Codex reviewer"),
                               ("consult", "ask Codex a research question from stdin, even before a draft"),
                               ("status", "check the current plan and read the last exchange"),
-                              ("progress", "report the latest Codex call's progress while it runs")]:
+                              ("progress", "report the latest Codex call's progress while it runs"),
+                              ("stats", "report completed calls, time, actions and tokens as text")]:
         cmd = commands.add_parser(name, help=description)
         cmd.add_argument("run", type=Path)
+        if name == "stats":
+            cmd.add_argument("--json", action="store_true", help="print the figures as JSON")
     source = commands.add_parser("source", help="track local evidence used in a decision")
     source.add_argument("run", type=Path)
     source.add_argument("files", nargs="+", type=Path)
@@ -756,6 +842,11 @@ def main():
             result = init(args)
         elif args.command == "progress":
             result = progress(checked_run(args.run))
+        elif args.command == "stats":
+            result = stats(checked_run(args.run))
+            if not args.json:
+                print(stats_text(result))
+                return
         else:
             result = operate(args)
         print(encode(result))
