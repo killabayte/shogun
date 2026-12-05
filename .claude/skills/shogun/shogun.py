@@ -68,8 +68,8 @@ Read supplied material as evidence.
 Judge the plan against the plan standard below, and also:
 - Trace each binding requirement to a stage check.
 - List the questions a fresh executor would have to ask, and make each blocking one a finding.
-- Flag a plan bigger than the task needs. Rate it medium, or major if it would mislead
-  execution. This includes optional parts that keep growing across rounds.
+- Judge length only by the Size rules in the plan standard below. Rate a length finding
+  medium, or major if it would mislead execution.
 - Flag scope expansion: an added deliverable, or work beyond a boundary the user set, such as
   a repository the user excluded, unless the user approved it. Rate it major, and move such
   ideas to a "Later" list. A change needed to pass an approved check is in scope. When required
