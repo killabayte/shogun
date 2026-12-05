@@ -32,7 +32,8 @@ if "error" in payload:
 if "during" in payload:
     Path(payload.pop("during")).write_text("new primary evidence")
 if role == "claude":
-    print(json.dumps({"subtype":"success","structured_output":payload}))
+    envelope = payload.pop("envelope", {})
+    print(json.dumps({"subtype":"success","structured_output":payload, **envelope}))
 else:
     Path(sys.argv[sys.argv.index("-o")+1]).write_text(json.dumps(payload))
 '''
@@ -308,11 +309,34 @@ class ShogunTest(unittest.TestCase):
                           "todo_list", "error", "collab_tool_call", None])
         self.assertTrue(all(set(line) <= {"t", "m", "type", "item", "attempt", "call"} for line in lines))
         archive, = self.archives("review")
-        self.assertEqual(json.loads(archive.read_text())["tool_actions"], 2)
+        saved = json.loads(archive.read_text())
+        self.assertEqual((saved["tool_actions"], saved["input_tokens"], saved["cached_input_tokens"],
+                          saved["output_tokens"]), (2, 1, None, None))
         progress = self.cli("progress", self.run)
         self.assertEqual((progress["status"], progress["role"], progress["tool_actions"]),
                          ("answered", "review", 2))
         self.assertEqual(progress["seconds_since_last_event"], 0)
+
+    def test_draft_tokens_come_from_model_usage_and_stats_groups(self):
+        envelope = {"usage": {"input_tokens": 1, "output_tokens": 1},
+                    "modelUsage": {
+                        "opus": {"inputTokens": 10, "cacheCreationInputTokens": 5,
+                                 "cacheReadInputTokens": 100, "outputTokens": 7},
+                        "haiku": {"inputTokens": 2, "cacheCreationInputTokens": 0,
+                                  "cacheReadInputTokens": 3, "outputTokens": 1}}}
+        self.reply("claude", plan="# draft", message="m", requests=[], envelope=envelope)
+        self.cli("draft", self.run)
+        saved = json.loads(self.archives("draft")[0].read_text())
+        self.assertEqual((saved["input_tokens"], saved["cached_input_tokens"], saved["output_tokens"]),
+                         (120, 103, 8))
+        self.review(events=[{"type": "turn.completed",
+                             "usage": {"input_tokens": 50, "cached_input_tokens": 0, "output_tokens": 4}}])
+        groups = self.cli("stats", self.run, "--json")
+        self.assertEqual(groups["drafts"]["calls"], 1)
+        self.assertEqual(groups["drafts"]["tool_actions"], {"value": None, "measured": 0})
+        self.assertEqual(groups["reviews"]["cached_input_tokens"], {"value": 0, "measured": 1})
+        self.assertEqual(groups["total"]["input_tokens"], {"value": 170, "measured": 2})
+        self.assertEqual(groups["total"]["tool_actions"], {"value": 0, "measured": 1})
 
     def test_a_failed_call_reports_codex_reason_but_logs_metadata_only(self):
         (self.run / "plan.md").write_text("Draft")
