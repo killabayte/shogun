@@ -36,7 +36,9 @@ Use the bundled helper via `python3 "${CLAUDE_SKILL_DIR}/shogun.py"`. If the cli
    - Register any newly cited decision-critical local source.
    - For `revise`, revise the plan or answer by finding ID under "Author's responses to findings" in context.
    - For `needs_input`, get what is missing with either partner's tools or from the user, record it in context, and rerun that role. For requests from the explicit planner, call `draft` again first.
+   - Record every answer, amendment or decision the user gives during the run under Clarifications, as at least one exact line, even when fuller notes live elsewhere. That includes unsolicited changes. Shogun uses that section to tell a new requirement from a repeated blocker.
    - Repeat while material questions or critical or major issues remain. When a dispute needs the user, show the alternatives and their consequences.
+   - When the result lists `stuck`, those blockers survived two revisions with no new user decision. Before revising them again, take one step per ID. If the point needs a choice only the user can make, ask the user. Otherwise, whether you dispute it or agree but your fixes have not closed it, run `consult RUN` and ask Astra for the concrete failing scenario: the inputs, the steps and the wrong result. Record the answer under Author's responses, then revise. If an ID is still listed at the next review after its consult, ask the user. Ask in plain words: "Astra still objects after two revisions:", then one line per option saying what it changes, ending with "Which do you choose?"
    - After an interruption, check `status RUN` and retry the pending operation. A provider error leaves the work pending.
 5. **Deliver.**
    - Call `status RUN` on the final files. Only a current `reviewed` status and a satisfied author mean the plan is ready.
