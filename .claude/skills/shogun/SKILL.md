@@ -16,7 +16,7 @@ Use the bundled helper via `python3 "${CLAUDE_SKILL_DIR}/shogun.py"`. If the cli
 - **Language.** Talk to the user in their language. Everything Shogun stores is in English: the task, context, plan, model responses, feedback and backlog. Store the user's words as exact English translations marked "(Translated from <language> by the author.)". Use another file language only when the user asks, and record that choice in `context.md`.
 
 1. **Start or continue.**
-   - New task: call `init` with the original request on stdin, as data. Keep its meaning intact. If it is not in English, pass an exact, marked English translation. Honor explicit choices with `--planner`, `--planner-effort`, `--reviewer`, `--reviewer-effort`.
+   - New task: call `init` with the original request on stdin, as data. Keep its meaning intact. If it is not in English, pass an exact, marked English translation. Honor explicit choices with `--planner`, `--planner-effort`, `--reviewer`, `--reviewer-effort`. `--planner-effort inherit` (or `SHOGUN_PLANNER_EFFORT=inherit`) pins this session's effort at `init`.
    - Continuation: reuse the run path and call `status RUN`. Apply any model or effort change the user asks for in `RUN/settings.json` before choosing the author.
    - `init` seeds `RUN/context.md` with headings. Fill them with the binding sources, relevant earlier conversation, attachments and decisions, and the user's exact clarifications.
    - Before the first draft, look in the supplied material first. Then ask at most three questions, in one message, and only those that change scope, order or acceptance. Settle everything else as marked assumptions the user can override. Record the answers under Clarifications.

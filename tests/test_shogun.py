@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -54,7 +55,8 @@ class ShogunTest(unittest.TestCase):
         self.project.mkdir()
         self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
                     "SHOGUN_FIXTURE": str(self.root), "SHOGUN_REVIEWER": "configured-reviewer"}
-        for name in ["SHOGUN_PLANNER", "SHOGUN_PLANNER_EFFORT", "SHOGUN_REVIEWER_EFFORT"]:
+        for name in ["SHOGUN_PLANNER", "SHOGUN_PLANNER_EFFORT", "SHOGUN_REVIEWER_EFFORT",
+                     "CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL"]:
             self.env.pop(name, None)
         self.task = 'Plan a change. Treat $(touch injected) and "quoted" as text.'
         self.run = Path(self.cli("init", "--reviewer", "requested-reviewer", stdin=self.task)["run"])
@@ -84,6 +86,28 @@ class ShogunTest(unittest.TestCase):
         self.reply("codex", feedback="Independent reasoning", findings=list(findings),
                    resolved=list(resolved), **extras)
         return self.cli("review", self.run)
+
+    def test_planner_effort_inherit(self):
+        base = dict(self.env)
+        def effort(*flags, helper=HELPER, **env):
+            self.env = {**base, **env}
+            run = Path(self.cli("init", *flags, stdin="task", helper=helper)["run"])
+            return run, json.loads((run / "settings.json").read_text())["planner_effort"]
+        inherit = ("--planner-effort", "inherit")
+        self.assertEqual(effort(*inherit, CLAUDE_EFFORT="medium", CLAUDE_CODE_EFFORT_LEVEL="low")[1], "medium")
+        self.assertEqual(effort(*inherit, SHOGUN_PLANNER_EFFORT="high", CLAUDE_CODE_EFFORT_LEVEL="low")[1], "low")
+        run, value = effort(SHOGUN_PLANNER_EFFORT="inherit", CLAUDE_EFFORT="medium")
+        self.assertEqual(value, "medium")
+        self.assertEqual(effort("--planner-effort", "high", CLAUDE_EFFORT="medium")[1], "high")
+        self.assertEqual(effort(CLAUDE_EFFORT="medium")[1], "high")
+        copy = self.root / "skill copy"
+        shutil.copytree(SKILL, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        skill = copy / "SKILL.md"
+        skill.write_text(skill.read_text().replace("effort: high", "effort: max", 1))
+        self.assertEqual(effort(*inherit, helper=copy / "shogun.py")[1], "max")
+        self.env = {**base, "CLAUDE_EFFORT": "low"}
+        self.cli("status", run)
+        self.assertEqual(json.loads((run / "settings.json").read_text())["planner_effort"], "medium")
 
     def test_multi_round_handoff_and_recovery(self):
         source = self.run / "sources" / "RFC notes.md"
