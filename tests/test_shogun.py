@@ -121,7 +121,9 @@ class ShogunTest(unittest.TestCase):
         optional = {"id": "docs", "level": "medium", "detail": "Add an example"}
         self.assertEqual(self.review(issue, optional)["status"], "revise")
         draft("# draft 2", "More evidence")
-        self.assertEqual(self.review()["findings"], [issue, optional])
+        second = self.review()
+        self.assertEqual(second["findings"], [issue, optional])
+        self.assertNotIn("stuck", second)
         draft("# draft 3", "Client fixture attached")
         result = self.review(resolved=[{"id": "compat", "reason": "Old client now tested"}])
         self.assertEqual(result["status"], "reviewed")
@@ -152,6 +154,39 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual((self.run / "plan.md").read_text(), "# draft 3")
         source.write_text("The compatibility requirement changed.")
         self.assertEqual(self.cli("status", self.run)["status"], "draft")
+
+    def test_repeated_blocker_is_flagged(self):
+        context = self.run / "context.md"
+        def note(heading, line):
+            context.write_text(context.read_text().replace(f"## {heading}\n", f"## {heading}\n{line}\n", 1))
+        def check(expected_stuck, count, *findings):
+            result = self.review(*findings)
+            self.assertEqual(result["status"], "revise")
+            self.assertEqual(result.get("stuck"), expected_stuck)
+            self.assertEqual(self.state()["review"]["streaks"]["loop"], count)
+        notes = self.run / "sources" / "notes.md"
+        notes.write_text("v1")
+        (self.run / "plan.md").write_text("# v1")
+        loop = {"id": "loop", "level": "major", "detail": "The retry loops forever"}
+        check(None, 1, loop)
+        note("Background", "Research note.")
+        check(None, 1)
+        notes.write_text("v2")
+        check(None, 1)
+        (self.run / "plan.md").write_text("# v2")
+        check(None, 2)
+        note("Clarifications (exact, in English)", "The user allows one retry.")
+        status = self.cli("status", self.run)
+        self.assertEqual(status["status"], "draft")
+        self.assertNotIn("stuck", status)
+        check(None, 1)
+        (self.run / "plan.md").write_text("# v3")
+        check(None, 2)
+        note("Author's responses to findings", "loop: bounded by the retry counter.")
+        check(["loop"], 3)
+        self.assertEqual(self.cli("status", self.run)["stuck"], ["loop"])
+        notes.write_text("v3")
+        check(["loop"], 3)
 
     def test_context_seed_and_language_check(self):
         context = (self.run / "context.md").read_text()

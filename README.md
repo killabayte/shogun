@@ -41,7 +41,7 @@ Both models can read sources and use the tools available to them. Opus can ask A
 
 Before the first draft, Shogun asks at most three questions, and only those that change the scope, order or acceptance of the work. Opus and Astra follow one plan standard, `plan-standard.md`. Every plan states its non-goals and the risks it does not guard against, and Astra rates a finding critical or major only when it would break the intended use.
 
-Astra gives each finding an ID. The finding stays open until Astra closes it. Astra must review the current plan and close all critical, major and access findings. Opus then decides whether the plan is ready. For optional work, Shogun can offer a Jira ticket or a local backlog entry. You decide what to create.
+Astra gives each finding an ID. The finding stays open until Astra closes it. Astra must review the current plan and close all critical, major and access findings. Opus then decides whether the plan is ready. When a blocker survives two revisions with no new decision from you, Shogun asks Astra for a concrete failure or asks you to decide. For optional work, Shogun can offer a Jira ticket or a local backlog entry. You decide what to create.
 
 When the plan is ready, Shogun gives you a short summary of about ten plain lines and asks you to rate the plan from 1 to 5. The rating goes to the run's `feedback.md`. If you ask for a change, Astra reviews the revised plan before Shogun hands it over. Shogun talks with you in your language and writes its files in English.
 
