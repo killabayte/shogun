@@ -564,10 +564,10 @@ def current_review(digest, review, author):
 COUNTERS = ("elapsed_seconds", "tool_actions") + TOKEN_KEYS
 
 
-def group_stats(calls):
+def group_stats(calls, keys=COUNTERS):
     """Sum each counter over the calls that recorded it, with how many did."""
     group = {"calls": len(calls)}
-    for key in COUNTERS:
+    for key in keys:
         known = [call[key] for call in calls if number(call.get(key))]
         group[key] = {"value": round(sum(known), 3) if known else None, "measured": len(known)}
     return group
@@ -588,9 +588,11 @@ def stats_text(groups):
         return text
     def line(group):
         count = lambda value: f"{round(value):,}"
-        return (f"time {shown(group, 'elapsed_seconds', duration)}, actions {shown(group, 'tool_actions', count)}, "
-                f"tokens in {shown(group, 'input_tokens', count)}, cached {shown(group, 'cached_input_tokens', count)}, "
-                f"out {shown(group, 'output_tokens', count)}")
+        text = f"time {shown(group, 'elapsed_seconds', duration)}, actions {shown(group, 'tool_actions', count)}"
+        if "input_tokens" in group:
+            text += (f", tokens in {shown(group, 'input_tokens', count)}, cached "
+                     f"{shown(group, 'cached_input_tokens', count)}, out {shown(group, 'output_tokens', count)}")
+        return text
     lines = [f"{name} {group['calls']}: {line(group)}" for name, group in groups.items() if name != "total"]
     total = groups["total"]
     return "\n".join(lines + [f"total {total['calls']} completed calls, {line(total)}"])
@@ -608,7 +610,8 @@ def stats(run):
         if role in {"draft", "review", "consult"}:
             calls.setdefault(role, []).append(entry)
     groups = {role + "s": group_stats(calls[role]) for role in ("draft", "review", "consult") if role in calls}
-    groups["total"] = group_stats([call for role in calls.values() for call in role])
+    # Claude and Codex count tokens differently, so the run total leaves tokens out.
+    groups["total"] = group_stats([call for role in calls.values() for call in role], COUNTERS[:2])
     return groups
 
 

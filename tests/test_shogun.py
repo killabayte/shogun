@@ -335,7 +335,7 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual(groups["drafts"]["calls"], 1)
         self.assertEqual(groups["drafts"]["tool_actions"], {"value": None, "measured": 0})
         self.assertEqual(groups["reviews"]["cached_input_tokens"], {"value": 0, "measured": 1})
-        self.assertEqual(groups["total"]["input_tokens"], {"value": 170, "measured": 2})
+        self.assertNotIn("input_tokens", groups["total"])
         self.assertEqual(groups["total"]["tool_actions"], {"value": 0, "measured": 1})
 
     def test_a_failed_call_reports_codex_reason_but_logs_metadata_only(self):
