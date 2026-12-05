@@ -52,6 +52,8 @@ When the plan is ready, Shogun gives you a short summary of about ten plain line
 | Author | `claude-opus-5-5` | `high` | `SHOGUN_PLANNER`, `SHOGUN_PLANNER_EFFORT` |
 | Reviewer | `gpt-6.2-astra` | `xhigh` | `SHOGUN_REVIEWER`, `SHOGUN_REVIEWER_EFFORT` |
 
+Set `SHOGUN_PLANNER_EFFORT=inherit` to plan at your session's effort; when your session is Opus, the session then writes the plan itself instead of launching external drafts.
+
 To override an environment setting, name the model or effort in your request. If the model is unavailable, Shogun asks for access or another model.
 
 ## Resume a plan
