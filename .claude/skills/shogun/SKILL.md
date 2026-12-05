@@ -12,6 +12,7 @@ Use the bundled helper via `python3 "${CLAUDE_SKILL_DIR}/shogun.py"`. If the cli
 
 - Run `draft`, `review` and `consult` as background commands and wait for them to finish; a long call can outlast a foreground tool timeout.
 - During a `review` or `consult`, `progress RUN` reports Astra's elapsed time, tool actions and time since the last event. Pass it on during long calls, e.g. "Astra: 12 min, 9 actions, last activity 40 s ago". A `draft` has no progress stream.
+- `stats RUN` reports completed calls, time, actions and tokens per role; use it when the user asks what a run cost.
 - **Language.** Talk to the user in their language. Everything Shogun stores is in English: the task, context, plan, model responses, feedback and backlog. Store the user's words as exact English translations marked "(Translated from <language> by the author.)". Use another file language only when the user asks, and record that choice in `context.md`.
 
 1. **Start or continue.**
