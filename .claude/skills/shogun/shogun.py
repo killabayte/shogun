@@ -320,6 +320,45 @@ def build_packet(run):
     return data, fingerprint(data)
 
 
+def section(context, prefix):
+    """Every `## <prefix>...` section of context.md, up to the next `## ` heading."""
+    kept, inside = [], False
+    for line in context.splitlines(keepends=True):
+        if line.startswith("## "):
+            inside = line.startswith("## " + prefix)
+        if inside:
+            kept.append(line)
+    return "".join(kept)
+
+
+def requirements(documents):
+    """The task and the user's recorded decisions; a change restarts every blocker's count."""
+    return fingerprint([documents["task.md"], section(documents["context.md"], "Clarifications")])
+
+
+def work(documents, message):
+    """The author's revisions: the plan, the author message and the responses to findings."""
+    return fingerprint([documents["plan.md"], message, section(documents["context.md"], "Author's responses")])
+
+
+def streaks(previous, findings, needs, done):
+    """Reviews in a row each open critical or major ID has survived; work changes advance it."""
+    before = {f["id"]: f["level"] for f in previous.get("open", [])}
+    counts = previous.get("streaks", {})
+    result = {}
+    for item in findings:
+        key = item["id"]
+        if item["level"] not in {"critical", "major"}:
+            continue
+        if needs != previous.get("requirements") or before.get(key) != item["level"] or key not in counts:
+            result[key] = 1
+        elif done != previous.get("work"):
+            result[key] = counts[key] + 1
+        else:
+            result[key] = counts[key]
+    return result
+
+
 def merge_review(previous, review):
     ledger = {item["id"]: item for item in previous}
     seen = set()
@@ -685,6 +724,10 @@ def status(run, digest, state):
     result = {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
               "feedback": review.get("feedback", ""), "requests": requests,
               "author_message": author.get("message", "")}
+    counts = review.get("streaks", {})
+    stuck = [f["id"] for f in findings if f["level"] in {"critical", "major"} and counts.get(f["id"], 0) >= 3]
+    if phase == "revise" and stuck:
+        result["stuck"] = stuck
     consult = consult_view(run, state, digest)
     if consult:
         result["consult"] = consult
@@ -815,9 +858,13 @@ def operate(args):
             save(entry, encode(captured))
         if args.command == "review":
             # A replay keeps the ID its archive recorded; only legacy archives need a new one.
+            needs = requirements(data["documents"])
+            done = work(data["documents"], author.get("message", ""))
             state["review"] = {**reply, "open": findings, "digest": digest,
                                "id": captured.get("review_id") or uuid4().hex,
-                               "author_message": author.get("message", "")}
+                               "author_message": author.get("message", ""),
+                               "requirements": needs, "work": done,
+                               "streaks": streaks(previous, findings, needs, done)}
         else:
             replacement = reply["plan"] if reply["plan"].strip() else ""
             if replacement:
