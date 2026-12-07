@@ -55,7 +55,7 @@ Create `improve/private/cases.md` in every cycle, even when it says `0 selected 
 | Long loops | The number of review archives, and `review.streaks` in `state.json`. A count of 3 means a blocker survived two revisions. |
 | Lost and failed calls | A `history/*.progress.jsonl` with no `.json` beside it, or an `attempt` above 1. |
 | Time, tokens, external drafts | `stats RUN --json`. A `draft-*.json` means an external author wrote the plan. |
-| Skill version | The run's date against `git log`, until runs record the version themselves (`IDEAS.md`). |
+| Skill version | `unknown`, unless the owner knows which commit was installed at the time. A run's date does not show it (`IDEAS.md` I6). Leave runs with an unknown version out of field checks for a particular version. |
 
 Keep the run IDs and project names in `improve/private/ids.txt`, one per line, for the privacy check. Create it empty when no run was selected, and note its absolute path: the check in step 8 runs in a worktree, which has no copy. Add the questions from `evals/results/<label>/<task>/record.json` when there are recent eval runs, and the owner's notes. The text of the fresh reader's questions can help a diagnosis. Their count decides nothing.
 
@@ -142,7 +142,21 @@ For a promoted candidate, write the records in its worktree. For a `no change`, 
 
 ### 8. Hand over
 
-Before every commit and before every push, check what will be published: the staged diff, and before a push also `git diff origin/main...HEAD`, `git log origin/main..HEAD`, the branch name and the pull request text. Search them for each line of this clone's `improve/private/ids.txt`, by its absolute path, and read them for copied text. Expect no match. When the file cannot be read, the check fails. Commit with the identity configured for this repository, and push and open the pull request with the account the owner uses for it.
+Before every commit and before every push, search what will be published, in the worktree:
+
+```sh
+ids="$(git worktree list --porcelain | sed -n '1s/^worktree //p')/improve/private/ids.txt"
+msg="$(mktemp)"; out="$(mktemp)"
+```
+
+Write the proposed commit message to `$msg`; before a push, leave it empty. Then run the check. The log holds every outgoing commit with its full patch, so text that one commit added and a later one removed is found too. A cycle publishes text files only: if the second command prints a number other than 0, a binary file is in the change, so stop and ask the owner.
+
+```sh
+if { cat "$msg" && git diff --cached --text && git log --format=fuller --patch --diff-merges=separate --text origin/main..HEAD && git branch --show-current; } > "$out"; then grep -a -n -i -F -f "$ids" "$out"; echo "grep exit $?"; else echo "git failed"; fi
+{ git diff --cached --numstat && git log --format= --numstat origin/main..HEAD; } | grep -c '^-'
+```
+
+No match and `grep exit 1` mean clean. `grep exit 2` or `git failed` means the check failed. Read `$out` for copied wording, and check the pull request text the same way. Commit with `git commit -F "$msg"` and the identity configured for this repository. Push and open the pull request with the account the owner uses for it.
 
 Open a pull request from the worktree with the change, its test, the ledger entry and the `IDEAS.md` update. A `no change`, discarded or inconclusive cycle still gets a pull request with the records only, so its lesson survives the deleted branch. Before you open it, check that `git diff --name-only origin/main...HEAD` lists only `improve/LEDGER.md` and `improve/IDEAS.md`. The pull request text holds only what a ledger entry may hold: the cause in your own words, and counts. In the chat, show the owner the change, the decisive evidence, the calls spent and Astra's remaining objections.
 
