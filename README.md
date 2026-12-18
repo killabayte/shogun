@@ -49,7 +49,7 @@ When the plan is ready, Shogun gives you a short summary of about ten plain line
 
 | Role | Default model | Default effort | Environment variables |
 | --- | --- | --- | --- |
-| Author | `claude-opus-5-5` | `high` | `SHOGUN_PLANNER`, `SHOGUN_PLANNER_EFFORT` |
+| Author | `claude-opus-5-5` | `xhigh` | `SHOGUN_PLANNER`, `SHOGUN_PLANNER_EFFORT` |
 | Reviewer | `gpt-6.3-astra` | `xhigh` | `SHOGUN_REVIEWER`, `SHOGUN_REVIEWER_EFFORT` |
 
 Set `SHOGUN_PLANNER_EFFORT=inherit` to plan at your session's effort; when your session is Opus, the session then writes the plan itself instead of launching external drafts.
