@@ -62,6 +62,10 @@ The reviewed plan is in **`.shogun/plans/<id>/plan.md`**. Give Claude the run di
 
 The directory contains the task, your answers, source copies and review status. The `history/` directory contains earlier drafts and reviews. Changes to the task, plan, context, model settings or a registered source require another review. For a live document, record its version or save a copy. Update that record when the document changes.
 
+### Kurama handoff
+
+For a run created by Shinobi, Kurama calls `python3 .claude/skills/shogun/shogun.py` with `draft RUN`, `review RUN`, `status RUN` or `stats RUN --json`. Wait for `reviewed`. Kurama binds `review.id` and `review.digest` from `state.json`, the task, context, plan, settings and Shinobi files. It takes ordered `## Stage N: title` headings from the plan. Kagami observations go under `## Background` in `context.md` before another draft and review. Only user messages belong in clarifications.
+
 ## Safety, cost and recovery
 
 - **Read-only reviewer shell.** Shogun runs Codex with `--sandbox read-only`, so Astra's shell commands cannot change files. MCP tools and connectors configured in Codex keep their own permissions; the prompts still tell Astra to leave files and external systems untouched.

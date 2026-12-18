@@ -87,3 +87,7 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 - watch: `TOOL_ITEMS` is pinned to Codex 0.167.0 (`shogun.py:24`).
 - watch: `--bare` may become the default for `claude -p`, and it does not use the subscription login. Drafts and the eval kit would then need an explicit mode.
 - rejected 0: the fresh reader as a gate inside the product. It would turn the kit's independent measure into a target. Reopen when the kit has a second measure.
+
+## I11. Document the Kurama handoff (candidate)
+
+Name the public commands, review fields and editable Background section together. Keep the existing plan format. A change to these inputs needs Kurama’s family test.

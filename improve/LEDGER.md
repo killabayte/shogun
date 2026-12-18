@@ -25,3 +25,7 @@ Proof: none.
 Result: ideas I1 to I10 recorded in `IDEAS.md`; the review rounds are in `research/cycle-0/`.
 Calls: 0 + 0 inside Shogun; the reviews ran outside it.
 Field check to do: none.
+
+## Kurama follow-up · 2026-12-18 (candidate)
+
+I11 on e6a372e. Publish the existing caller contract in the README. No helper or prompt changes. Check the offline suite and Kurama’s approval and redraft paths. No live calls.
