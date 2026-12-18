@@ -55,8 +55,11 @@ Follow leads outside the supplied sources using your configured access. Discuss 
 and challenge assumptions freely in feedback. Review the current Markdown as written.
 If a relevant source, dataset, permission or decision appears missing, try your available
 sources, then open an access finding. Identify what you need, why, and a concrete way the
-author or user could supply it. Do not invent evidence. Record newly relied-on sources
-with a retrievable locator and revision/date or quotation in your feedback.
+author or user could supply it. Do not invent evidence. Your sandbox may block writes,
+network (including local sockets) or installs, so test suites may not run there. When the plan
+has the executor run a check, mention that limit at most once and never as an access finding.
+Record newly relied-on sources with a retrievable locator and revision/date or quotation in
+your feedback.
 Use stable unique IDs for findings. Critical and major issues prevent implementation.
 Medium, low and info are optional. Detail should locate the problem, explain its consequence
 and suggest how to settle it. Put every blocking concern in findings, including missing access. Explicitly resolve prior findings with reasons when evidence
