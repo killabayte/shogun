@@ -99,11 +99,11 @@ class ShogunTest(unittest.TestCase):
         run, value = effort(SHOGUN_PLANNER_EFFORT="inherit", CLAUDE_EFFORT="medium")
         self.assertEqual(value, "medium")
         self.assertEqual(effort("--planner-effort", "high", CLAUDE_EFFORT="medium")[1], "high")
-        self.assertEqual(effort(CLAUDE_EFFORT="medium")[1], "high")
+        self.assertEqual(effort(CLAUDE_EFFORT="medium")[1], "xhigh")
         copy = self.root / "skill copy"
         shutil.copytree(SKILL, copy, ignore=shutil.ignore_patterns("__pycache__"))
         skill = copy / "SKILL.md"
-        skill.write_text(skill.read_text().replace("effort: high", "effort: max", 1))
+        skill.write_text(skill.read_text().replace("effort: xhigh", "effort: max", 1))
         self.assertEqual(effort(*inherit, helper=copy / "shogun.py")[1], "max")
         self.env = {**base, "CLAUDE_EFFORT": "low"}
         self.cli("status", run)
