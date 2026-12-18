@@ -18,7 +18,7 @@ from uuid import uuid4
 
 DEFAULTS = {
     "planner": "claude-opus-5-5", "planner_effort": "high",
-    "reviewer": "gpt-6.2-astra", "reviewer_effort": "xhigh",
+    "reviewer": "gpt-6.3-astra", "reviewer_effort": "xhigh",
 }
 BLOCKING = {"critical", "major", "access"}
 # Item types of completed tool actions in Codex 0.167.0's exec JSONL stream (exec_events.rs).

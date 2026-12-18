@@ -50,7 +50,7 @@ When the plan is ready, Shogun gives you a short summary of about ten plain line
 | Role | Default model | Default effort | Environment variables |
 | --- | --- | --- | --- |
 | Author | `claude-opus-5-5` | `high` | `SHOGUN_PLANNER`, `SHOGUN_PLANNER_EFFORT` |
-| Reviewer | `gpt-6.2-astra` | `xhigh` | `SHOGUN_REVIEWER`, `SHOGUN_REVIEWER_EFFORT` |
+| Reviewer | `gpt-6.3-astra` | `xhigh` | `SHOGUN_REVIEWER`, `SHOGUN_REVIEWER_EFFORT` |
 
 Set `SHOGUN_PLANNER_EFFORT=inherit` to plan at your session's effort; when your session is Opus, the session then writes the plan itself instead of launching external drafts.
 
@@ -74,6 +74,17 @@ For a run created by Shinobi, Kurama calls `python3 .claude/skills/shogun/shogun
 - **Progress and cost.** Astra's calls stream metadata to `history/<role>-<id>.progress.jsonl`: the time, event type and item type of each event, never commands, file contents or message text. While a review or consult runs, `shogun.py progress RUN` shows its elapsed time, completed tool actions and time since the last event. Drafts have no event stream. Each new history entry records `elapsed_seconds`, `prompt_bytes`, `tool_actions` (`null` for drafts) and provider-reported `input_tokens`, `cached_input_tokens` and `output_tokens` (`null` when unreported). `shogun.py stats RUN` sums them per role as plain text (`--json` for figures); a counter no call recorded shows `n/a`, and a partial sum says how many calls it covers. The run total counts calls, time and actions only, since the providers count tokens differently. If Codex fails, Shogun shows the reason Codex reported.
 - **Upgrades.** A `reviewed` run stays `reviewed` after you upgrade Shogun. New prompts and rules apply the next time the run's inputs change and it is reviewed again.
 - **Recovery.** After an interrupted call, run the same command again. When the rebuilt prompt matches an archived answer, Shogun replays it without a new provider call. A replayed review keeps its review ID if its archive recorded one; archives written before this release did not, so their replay gets a new ID, and Niten then treats the plan as a new version. If an upgrade changed the prompt text, the retry no longer matches the archive and makes a new call. A consult answer is archived even if the run changed during the call, and `status` shows the latest one. A run without `state.json` is not supported.
+
+## The family
+
+| Project | Role |
+| --- | --- |
+| [Shinobi](https://github.com/killabayte/shinobi) | Research and evidence |
+| **Shogun** | Plan: Opus writes, Codex Astra reviews |
+| [Niten](https://github.com/killabayte/niten) | Implement: Opus builds each stage, Astra reviews it |
+| [Kagami](https://github.com/killabayte/kagami) | Independent acceptance of the finished change |
+| [Kurama](https://github.com/killabayte/kurama) | Runs the whole chain, with your approval of the plan |
+| [Tengu](https://github.com/killabayte/tengu) | Periodic review of all of the above |
 
 ## Development
 

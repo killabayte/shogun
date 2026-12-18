@@ -399,7 +399,7 @@ class ShogunTest(unittest.TestCase):
 
     def test_a_failed_call_reports_codex_reason_but_logs_metadata_only(self):
         (self.run / "plan.md").write_text("Draft")
-        for event in [{"type": "turn.failed", "error": {"message": "Quota exhausted for gpt-6.2-astra"}},
+        for event in [{"type": "turn.failed", "error": {"message": "Quota exhausted for gpt-6.3-astra"}},
                       {"type": "error", "message": "Stream disconnected: quota exhausted"}]:
             self.reply("codex", events=[event], exit=1)
             self.assertIn("uota exhausted", self.cli("review", self.run, ok=False))
