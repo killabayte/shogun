@@ -21,7 +21,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 SETTINGS = {"planner": "claude-opus-5-5", "planner_effort": "xhigh",
-            "reviewer": "gpt-6.2-astra", "reviewer_effort": "xhigh"}
+            "reviewer": "gpt-6.3-astra", "reviewer_effort": "xhigh"}
 READER_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["questions"],
                  "properties": {"questions": {"type": "array", "items": {"type": "string"}}}}
 NO_CACHE = shutil.ignore_patterns("__pycache__")
