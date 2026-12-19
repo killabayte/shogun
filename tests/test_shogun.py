@@ -355,6 +355,7 @@ class ShogunTest(unittest.TestCase):
             {"type": "thread.started", "thread_id": "t1"},
             {"type": "item.started", "item": command},
             {"type": "item.completed", "item": {**command, "aggregated_output": secret, "exit_code": 0}},
+            {"type": "item.completed", "item": {"id": "6", "type": "tool_call", "tool": "exec"}},  # wraps the command
             {"type": "item.completed", "item": {"id": "2", "type": "agent_message", "text": secret}},
             {"type": "item.completed", "item": {"id": "3", "type": "todo_list", "items": [{"text": secret}]}},
             {"type": "item.completed", "item": {"id": "4", "type": "error", "message": secret}},
@@ -364,11 +365,11 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual(self.review(events=events)["status"], "reviewed")
         log, = (self.run / "history").glob("review-*.progress.jsonl")
         lines = [json.loads(line) for line in log.read_text().splitlines()]
-        self.assertEqual(len(lines), 9)
+        self.assertEqual(len(lines), 10)
         self.assertNotIn(secret, log.read_text())
         self.assertEqual(lines[0]["type"], "attempt.started")
         self.assertEqual([line["item"] for line in lines[1:]],
-                         [None, "command_execution", "command_execution", "agent_message",
+                         [None, "command_execution", "command_execution", "tool_call", "agent_message",
                           "todo_list", "error", "collab_tool_call", None])
         self.assertTrue(all(set(line) <= {"t", "m", "type", "item", "attempt", "call"} for line in lines))
         archive, = self.archives("review")
