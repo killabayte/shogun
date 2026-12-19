@@ -66,6 +66,8 @@ The directory contains the task, your answers, source copies and review status. 
 
 For a run created by Shinobi, Kurama calls `python3 .claude/skills/shogun/shogun.py` with `draft RUN`, `review RUN`, `status RUN` or `stats RUN --json`. Wait for `reviewed`. Kurama binds `review.id` and `review.digest` from `state.json`, the task, context, plan, settings and Shinobi files. It takes ordered `## Stage N: title` headings from the plan. Kagami observations go under `## Background` in `context.md` before another draft and review. Only user messages belong in clarifications.
 
+Kurama can add `--memory FILE` to `draft`. The text of the file goes into that planner request only. Shogun does not copy it into the run directory, and the reviewer does not get it. The planner is told to treat it as untrusted evidence and to cite the original source. A plan can still repeat what the file says.
+
 ## Safety, cost and recovery
 
 - **Read-only reviewer shell.** Shogun runs Codex with `--sandbox read-only`, so Astra's shell commands cannot change files. MCP tools and connectors configured in Codex keep their own permissions; the prompts still tell Astra to leave files and external systems untouched.

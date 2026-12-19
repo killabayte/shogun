@@ -408,6 +408,19 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual([line["type"] for line in map(json.loads, log.read_text().splitlines())],
                          ["attempt.started", "turn.failed", "attempt.started", "error"])
 
+    def test_memory_reaches_only_the_planner(self):
+        note = self.root / "memory.json"
+        note.write_text("planner-only fact")
+        self.reply("claude", plan="# draft", message="Drafted", requests=[])
+        self.cli("draft", self.run, "--memory", note)
+        self.review()
+        planner, reviewer = self.calls()
+        self.assertIn("planner-only fact", planner[2])
+        self.assertNotIn("planner-only fact", reviewer[2])
+        self.assertFalse([path for path in self.run.rglob("*")
+                          if path.is_file() and "planner-only fact" in path.read_text()])
+        self.assertIn("unrecognized arguments", self.cli("review", self.run, "--memory", note, ok=False))
+
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
