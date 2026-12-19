@@ -119,7 +119,7 @@ judge=$(mktemp -d)
 { cat improve/judge.md
   sed -E 's/ \(the fresh reader asked [0-9]+ questions\)$//' evals/results/compare-base-<commit>-cand-N.md
   find -L "$tasks" -type f -not -path '*/__pycache__/*' | sort | while read -r f; do printf '\n---\n\n## Sample-task file %s\n\n' "${f#$tasks/}"; cat "$f"; done
-} | (cd "$judge" && command codex exec --json --skip-git-repo-check --sandbox read-only --model gpt-6.2-astra -o "$judge/verdict.md" -) > "$judge/events.jsonl"; rc=$?
+} | (cd "$judge" && command codex exec --json --skip-git-repo-check --sandbox read-only --model gpt-6.3-astra -o "$judge/verdict.md" -) > "$judge/events.jsonl"; rc=$?
 [ "$rc" = 0 ] && python3 -c "import json,sys;e=[json.loads(l) for l in map(str.strip,open(sys.argv[1])) if l.startswith('{')];k=[x.get('type') for x in e];bad=[x for x in e if str(x.get('type')).startswith('item.') and (x.get('item') or {}).get('type') not in ('agent_message','reasoning')];print('accept' if 'turn.completed' in k and not bad and not {'error','turn.failed'}&set(k) else 'discard')" "$judge/events.jsonl"
 ```
 
