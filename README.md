@@ -16,7 +16,7 @@ cd shogun
 python3 install.py
 ```
 
-The installer links `~/.claude/skills/shogun` to this clone. Keep the clone in place. To try the skill before installation, open Claude Code in the clone.
+The installer links `$CLAUDE_CONFIG_DIR/skills/shogun`, or `~/.claude/skills/shogun`, to this clone. Keep the clone in place. To try the skill before installation, open Claude Code in the clone.
 
 Open Claude Code in the project you want to study. Describe the change and give Shogun the relevant files or links.
 
@@ -60,7 +60,7 @@ To override an environment setting, name the model or effort in your request. If
 
 The reviewed plan is in **`.shogun/plans/<id>/plan.md`**. Give Claude the run directory to continue in a new conversation.
 
-The directory contains the task, your answers, source copies and review status. The `history/` directory contains earlier drafts and reviews. Changes to the task, plan, context, model settings or a registered source require another review. For a live document, record its version or save a copy. Update that record when the document changes.
+The directory contains the task, your answers, source copies and review status. Shogun's own `.shogun/plans/.gitignore` keeps the runs out of Git. The `history/` directory contains earlier drafts and reviews. Changes to the task, plan, context, model settings or a registered source require another review. For a live document, record its version or save a copy. Update that record when the document changes.
 
 ### Kurama handoff
 

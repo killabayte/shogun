@@ -1,4 +1,4 @@
-SKILLS_DIR ?= $(HOME)/.claude/skills
+SKILLS_DIR ?= $(or $(CLAUDE_CONFIG_DIR),$(HOME)/.claude)/skills
 
 .PHONY: install test
 install:

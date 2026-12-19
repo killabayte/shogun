@@ -11,12 +11,13 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 - **Check.** A task that requires JSON output for every input, including an empty one. The reviewer rejects a plan whose assumption exempts empty input, and accepts one that assumes an unspecified indentation.
 - **Cost.** 1 to 2 hours. Low risk.
 
-## I2. Keep private runs out of the host project's Git (open)
+## I2. Keep private runs out of the host project's Git (accepted, release 1.0.0)
 
 - **Problem.** Runs hold the task, context, source links and reviews. This repository ignores `.shogun/` only for itself (`.gitignore:1`). In another project nothing stops `git add -A` from staging a run (`shogun.py:194-198`). Both reviewers found it; one reproduced it in a new repository.
 - **Change.** On every `init`, make sure `.shogun/plans/.gitignore` exists and ends with a `*` line, keeping any other lines, so projects that already have runs are covered too. Shogun owns that folder, so the change does not depend on any ignore file the project keeps. Check that Niten reads the run folder from disk; if it needs a tracked plan, the user copies the reviewed plan elsewhere (`SKILL.md` step 5 already allows that).
 - **Check.** In a new Git repository, in one that already has an untracked run, in one whose `.shogun/.gitignore` ignores something else, and in one whose `.shogun/plans/.gitignore` has only another rule, `git add --dry-run .` after `init` lists an ordinary project file and nothing under `.shogun/plans/`.
 - **Cost.** 1 to 2 hours. Low risk.
+- **Done.** `init` makes sure the file ends with a `*` line and keeps the project's other lines. Niten's N6 went first.
 
 ## I3. Give the author the reviewer's rules, and require a check that proves each stage (open)
 
@@ -88,6 +89,6 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 - watch: `--bare` may become the default for `claude -p`, and it does not use the subscription login. Drafts and the eval kit would then need an explicit mode.
 - rejected 0: the fresh reader as a gate inside the product. It would turn the kit's independent measure into a target. Reopen when the kit has a second measure.
 
-## I11. Document the Kurama handoff (candidate)
+## I11. Document the Kurama handoff (accepted, Kurama follow-up)
 
 Name the public commands, review fields and editable Background section together. Keep the existing plan format. A change to these inputs needs Kurama’s family test.
