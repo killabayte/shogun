@@ -66,6 +66,8 @@ The directory contains the task, your answers, source copies and review status. 
 
 For a run created by Shinobi, Kurama calls `python3 .claude/skills/shogun/shogun.py` with `draft RUN`, `review RUN`, `status RUN` or `stats RUN --json`. Wait for `reviewed`. Kurama binds `review.id` and `review.digest` from `state.json`, the task, context, plan, settings and Shinobi files. It takes ordered `## Stage N: title` headings from the plan. Kagami observations go under `## Background` in `context.md` before another draft and review. Only user messages belong in clarifications.
 
+Kurama can add `--memory FILE` to `draft`. The text of the file goes into that planner request only. Shogun does not copy it into the run directory, and the reviewer does not get it. Shogun keeps a SHA-256 fingerprint of the text, so a changed file makes `draft` ask the planner again. That planner call saves no Claude session. The planner is told to treat the text as untrusted evidence and to cite the original source. An empty file is refused. A plan, a planner request or the planner's message to the reviewer can still repeat what the file says.
+
 ## Safety, cost and recovery
 
 - **Read-only reviewer shell.** Shogun runs Codex with `--sandbox read-only`, so Astra's shell commands cannot change files. MCP tools and connectors configured in Codex keep their own permissions; the prompts still tell Astra to leave files and external systems untouched.
@@ -84,6 +86,7 @@ For a run created by Shinobi, Kurama calls `python3 .claude/skills/shogun/shogun
 | [Niten](https://github.com/killabayte/niten) | Implement: Opus builds each stage, Astra reviews it |
 | [Kagami](https://github.com/killabayte/kagami) | Independent acceptance of the finished change |
 | [Kurama](https://github.com/killabayte/kurama) | Runs the whole chain, with your approval of the plan |
+| [Omokage](https://github.com/killabayte/omokage) | Reviewed project memory with limited context per skill |
 | [Tengu](https://github.com/killabayte/tengu) | Periodic review of all of the above |
 
 ## Development

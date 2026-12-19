@@ -138,6 +138,7 @@ class ShogunTest(unittest.TestCase):
             self.assertIn(self.task.replace('"', '\\"'), prompt)
             self.assertIn("RFC notes.md", prompt)
             self.assertNotIn("--ignore-user-config", argv)
+            self.assertNotIn("--no-session-persistence", argv)
             self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
             self.assertIn("A plan is the set of decisions an executor cannot make alone.", prompt)
             self.assertIn("Write every text field in English, unless context.md records another file language", prompt)
@@ -407,6 +408,26 @@ class ShogunTest(unittest.TestCase):
         self.assertNotIn("uota", log.read_text())
         self.assertEqual([line["type"] for line in map(json.loads, log.read_text().splitlines())],
                          ["attempt.started", "turn.failed", "attempt.started", "error"])
+
+    def test_memory_reaches_only_the_planner(self):
+        note = self.root / "memory.json"
+        note.write_text("planner-only fact")
+        self.reply("claude", plan="# draft", message="Drafted", requests=[])
+        self.cli("draft", self.run, "--memory", note)
+        # Changed memory asks the planner again. The same memory reuses the draft.
+        note.write_text("planner-only fact 2")
+        self.cli("draft", self.run, "--memory", note)
+        self.cli("draft", self.run, "--memory", note)
+        self.review()
+        first, planner, reviewer = self.calls()
+        self.assertIn("planner-only fact 2", planner[2])
+        self.assertIn("--no-session-persistence", planner[1])
+        self.assertNotIn("planner-only fact", reviewer[2])
+        self.assertFalse([path for path in self.run.rglob("*")
+                          if path.is_file() and "planner-only fact" in path.read_text()])
+        self.assertIn("unrecognized arguments", self.cli("review", self.run, "--memory", note, ok=False))
+        note.write_text("\n")
+        self.assertIn("--memory file is empty", self.cli("draft", self.run, "--memory", note, ok=False))
 
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:
