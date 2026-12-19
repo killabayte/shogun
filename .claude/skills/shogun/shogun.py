@@ -564,9 +564,11 @@ def call_model(role, data, prompt, log, private=False):
             schema = Path(directory) / "schema.json"
             output = Path(directory) / "review.json"
             schema.write_text(encode(response_schema), encoding="utf-8")
-            argv = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--json",
-                    "--model", settings["reviewer"],
+            # No app of the Codex account and no agent tool; `multi_agent_v2` would override `agents.enabled`.
+            argv = ["codex", "--disable", "multi_agent_v2", "--disable", "apps", "exec", "--skip-git-repo-check",
+                    "--sandbox", "read-only", "--json", "--model", settings["reviewer"],
                     "-c", "model_reasoning_effort=" + encode(settings["reviewer_effort"]),
+                    "-c", "agents.enabled=false",
                     "--output-schema", str(schema), "-o", str(output), "-"]
             actions, tokens = stream_events(argv, prompt, log)
             reply = read_json(output)

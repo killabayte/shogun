@@ -46,3 +46,11 @@ Change: the list keeps its five types; the comment names the checked version, 0.
 Known limit: a wait (`sleep`) or an image view (`view_image`) arrives only as `tool_call` and is not counted. The progress log keeps no tool name, so it cannot tell them from the wrapper.
 Proof: `make test` (22 tests) on Python 3.9.6 and 3.14.4.
 Field check to do: none.
+
+## Reviewer tools follow-up · 2026-12-19 (candidate)
+
+Base 2eb54f3, outside a cycle. Kagami issue #7, which asked for the same setting in each skill that starts Codex.
+Cause: the reviewer got tools that a plan review does not need. A listing turn with Shogun's flags (Codex CLI 0.178.0-alpha.5, `gpt-6.3-astra`, effort low) held the six `collaboration` tools, which start and steer other agents, and `list_agent_models`. The account had no connected app, so the listing held no app tool. By the Codex source, an app tool that the app marks as read-only can run in `codex exec` with no approval, outside the sandbox. An enabled `multi_agent_v2` overrides `agents.enabled=false`.
+Change: the review and consult calls carry `--disable multi_agent_v2`, `--disable apps` and `-c agents.enabled=false`. The README and the guide ask for Codex 0.145 or later, the first release with the key `agents.enabled`, and the README says that MCP tools stay available. The user's Codex configuration still applies: the reviewer keeps web search and the MCP servers that the user configured. Words the models read: unchanged.
+Proof: `test_multi_round_handoff_and_recovery` checks the three settings, fails on 2eb54f3 and passes here; `make test` (22 tests); Niten's family suite and Kurama's family suite with this Shogun. With the new settings the same listing held no `collaboration` tool, and the turn used 16,187 input tokens against 18,159 before.
+Field check to do: after a Codex upgrade, list the tools with the reviewer's flags.
