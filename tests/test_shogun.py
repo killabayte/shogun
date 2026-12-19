@@ -194,6 +194,7 @@ class ShogunTest(unittest.TestCase):
         for heading in ["Binding sources", "Background", "Clarifications (exact, in English)",
                         "Author's responses to findings", "Open questions"]:
             self.assertIn(f"## {heading}\n", context)
+        self.assertEqual((self.run.parent / ".gitignore").read_text(), "*\n")
         self.reply("codex", feedback="Checked", requests=[])
         self.cli("consult", self.run, stdin="What applies?")
         self.assertIn("Write every text field in English", self.calls()[-1][2])
@@ -448,16 +449,17 @@ class ShogunTest(unittest.TestCase):
 
     def test_install_idempotence_and_conflict(self):
         skills = self.root / "skills"
-        cmd = [sys.executable, str(ROOT / "install.py"), str(skills)]
+        cmd = [sys.executable, str(ROOT / "install.py")]
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": str(self.root)}
         for _ in range(2):
-            subprocess.run(cmd, check=True, capture_output=True)
+            subprocess.run(cmd, check=True, capture_output=True, env=env)
         installed = skills / "shogun"
         self.assertEqual(installed.resolve(), SKILL)
         self.assertTrue((installed / "SKILL.md").read_text().startswith("---\nname: shogun\n"))
         self.assertTrue((installed / "shogun.py").is_file())
         installed.unlink()
         installed.mkdir()
-        self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+        self.assertNotEqual(subprocess.run(cmd, capture_output=True, env=env).returncode, 0)
         self.assertFalse(installed.is_symlink())
 
 

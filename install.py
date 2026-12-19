@@ -1,12 +1,13 @@
 """Link the skill into a Claude Code skills directory. Safe to run again."""
 import argparse
+import os
 from pathlib import Path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", nargs="?", type=Path,
-                        default=Path.home() / ".claude" / "skills")
+                        default=Path(os.getenv("CLAUDE_CONFIG_DIR", "~/.claude")) / "skills")
     args = parser.parse_args()
     source = Path(__file__).resolve().parent / ".claude" / "skills" / "shogun"
     dest = args.directory.expanduser() / "shogun"
