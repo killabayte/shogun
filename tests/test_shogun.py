@@ -146,6 +146,8 @@ class ShogunTest(unittest.TestCase):
             if role == "codex":
                 self.assertIn("Unlikely misuse that the plan's non-goals leave out is low at most.", prompt)
                 self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+                self.assertEqual(argv[:argv.index("exec")], ["--disable", "multi_agent_v2", "--disable", "apps"])
+                self.assertEqual(argv[argv.index("agents.enabled=false") - 1], "-c")
                 self.assertIn("--json", argv)
                 self.assertIn("requested-reviewer", argv)
                 self.assertIn('model_reasoning_effort="xhigh"', argv)

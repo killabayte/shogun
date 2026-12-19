@@ -8,7 +8,7 @@ Shogun helps you write an implementation plan in Claude Code. Claude Opus writes
 
 ## Quick start
 
-You need Python 3.9 or later on macOS or Linux. Sign in to Claude Code and the Codex CLI.
+You need Python 3.9 or later on macOS or Linux. Sign in to Claude Code and the Codex CLI 0.145 or later.
 
 ```sh
 git clone https://github.com/killabayte/shogun.git
@@ -70,7 +70,7 @@ Kurama can add `--memory FILE` to `draft`. The text of the file goes into that p
 
 ## Safety, cost and recovery
 
-- **Read-only reviewer shell.** Shogun runs Codex with `--sandbox read-only`, so Astra's shell commands cannot change files. MCP tools and connectors configured in Codex keep their own permissions; the prompts still tell Astra to leave files and external systems untouched.
+- **Read-only reviewer shell.** Shogun runs Codex with `--sandbox read-only`, so Astra's shell commands cannot change files. The call turns delegation and the apps of your Codex account off. MCP tools configured in Codex stay available and keep their own permissions; the prompts still tell Astra to leave files and external systems untouched.
 - **Web search** depends on your Codex installation and its settings.
 - **Registered sources are live files.** Shogun fingerprints each registered source. If a source changes, the plan needs another review. If it becomes unreadable, Shogun asks you to restore it.
 - **Progress and cost.** Astra's calls stream metadata to `history/<role>-<id>.progress.jsonl`: the time, event type and item type of each event, never commands, file contents or message text. While a review or consult runs, `shogun.py progress RUN` shows its elapsed time, completed tool actions and time since the last event. Drafts have no event stream. Each new history entry records `elapsed_seconds`, `prompt_bytes`, `tool_actions` (`null` for drafts) and provider-reported `input_tokens`, `cached_input_tokens` and `output_tokens` (`null` when unreported). `shogun.py stats RUN` sums them per role as plain text (`--json` for figures); a counter no call recorded shows `n/a`, and a partial sum says how many calls it covers. The run total counts calls, time and actions only, since the providers count tokens differently. If Codex fails, Shogun shows the reason Codex reported.
