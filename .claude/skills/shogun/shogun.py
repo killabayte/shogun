@@ -788,6 +788,8 @@ def operate(args):
     run = checked_run(args.run)
     source_paths = [path.absolute() for path in getattr(args, "files", [])]
     memory = args.memory.read_text(encoding="utf-8") if getattr(args, "memory", None) else ""
+    if getattr(args, "memory", None) and not memory.strip():
+        raise ValueError("the --memory file is empty; export it again or omit the option")
     os.chdir(run.parents[2])
     with (run / ".lock").open("a") as lock:
         try:

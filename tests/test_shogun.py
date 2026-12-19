@@ -426,6 +426,8 @@ class ShogunTest(unittest.TestCase):
         self.assertFalse([path for path in self.run.rglob("*")
                           if path.is_file() and "planner-only fact" in path.read_text()])
         self.assertIn("unrecognized arguments", self.cli("review", self.run, "--memory", note, ok=False))
+        note.write_text("\n")
+        self.assertIn("--memory file is empty", self.cli("draft", self.run, "--memory", note, ok=False))
 
     def test_lock_and_pending_draft(self):
         with (self.run / ".lock").open("a") as lock:
