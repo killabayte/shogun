@@ -548,7 +548,7 @@ def stream_events(argv, prompt, log):
     return actions, codex_tokens(usages)
 
 
-def call_model(role, data, prompt, log):
+def call_model(role, data, prompt, log, private=False):
     """Ask a provider; return its validated reply and the call's cost metrics."""
     settings = data["settings"]
     started = time.monotonic()
@@ -572,7 +572,7 @@ def call_model(role, data, prompt, log):
     else:
         argv = ["claude", "-p", "--model", settings["planner"], "--effort",
                 settings["planner_effort"], "--output-format", "json", "--json-schema",
-                encode(DRAFT)]
+                encode(DRAFT), *(["--no-session-persistence"] if private else [])]
         # An inherited CLAUDE_CODE_EFFORT_LEVEL would outrank --effort in the child.
         env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CODE_EFFORT_LEVEL"}
         response = json.loads(invoke(argv, prompt, subprocess.PIPE, env))
@@ -819,7 +819,8 @@ def operate(args):
                 raise ValueError("write a draft to plan.md before review")
             if current_review(digest, previous, author):
                 return status(run, digest, state)
-        if args.command == "draft" and author.get("digest") == digest and author.get("review_id") == previous.get("id"):
+        if (args.command == "draft" and author.get("digest") == digest and author.get("review_id") == previous.get("id")
+                and (not memory or author.get("memory") == fingerprint(memory))):
             return status(run, digest, state)
 
         instructions = {"draft": AUTHOR_INSTRUCTIONS, "review": REVIEW_INSTRUCTIONS,
@@ -848,7 +849,7 @@ def operate(args):
         fresh = not entry.exists()
         if fresh:
             reply, metrics = call_model(args.command, data, prompt,
-                                        entry.with_name(entry.stem + ".progress.jsonl"))
+                                        entry.with_name(entry.stem + ".progress.jsonl"), bool(memory))
             captured = {"role": args.command, "input_digest": digest,
                         "plan_at_call": data["documents"]["plan.md"], "response": reply,
                         "settings": data["settings"], "previous_review_id": previous.get("id"),
@@ -885,7 +886,8 @@ def operate(args):
             state["pending_draft"] = {
                 "before": digest, "after": after, "plan": replacement,
                 "author": {"digest": after, "review_id": previous.get("id"),
-                           "message": reply["message"], "requests": reply["requests"]},
+                           "message": reply["message"], "requests": reply["requests"],
+                           **({"memory": fingerprint(memory)} if memory else {})},
             }
             save(run / "state.json", encode(state))
             digest = finish_draft(run, state, digest)
