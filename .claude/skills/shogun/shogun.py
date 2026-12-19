@@ -200,8 +200,10 @@ def init(args):
         raise ValueError("provide the original task on stdin")
     parent = Path.cwd() / ".shogun" / "plans"
     parent.mkdir(parents=True, exist_ok=True)
-    if not (parent / ".gitignore").exists():  # runs hold private text: keep them out of the project's Git
-        (parent / ".gitignore").write_text("*\n", encoding="utf-8")
+    ignore = parent / ".gitignore"  # runs hold private text: keep them out of the project's Git
+    rules = ignore.read_text(encoding="utf-8").splitlines() if ignore.exists() else []
+    if rules[-1:] != ["*"]:  # the project's own rules stay; the last line hides the runs
+        ignore.write_text("\n".join(rules + ["*"]) + "\n", encoding="utf-8")
     run = parent / uuid4().hex[:12]
     run.mkdir(mode=0o700)
     (run / "sources").mkdir()

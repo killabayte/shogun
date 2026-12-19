@@ -17,7 +17,7 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 - **Change.** On every `init`, make sure `.shogun/plans/.gitignore` exists and ends with a `*` line, keeping any other lines, so projects that already have runs are covered too. Shogun owns that folder, so the change does not depend on any ignore file the project keeps. Check that Niten reads the run folder from disk; if it needs a tracked plan, the user copies the reviewed plan elsewhere (`SKILL.md` step 5 already allows that).
 - **Check.** In a new Git repository, in one that already has an untracked run, in one whose `.shogun/.gitignore` ignores something else, and in one whose `.shogun/plans/.gitignore` has only another rule, `git add --dry-run .` after `init` lists an ordinary project file and nothing under `.shogun/plans/`.
 - **Cost.** 1 to 2 hours. Low risk.
-- **Done.** `init` creates the file when it is missing and leaves an existing one as the project wrote it. Niten's N6 went first.
+- **Done.** `init` makes sure the file ends with a `*` line and keeps the project's other lines. Niten's N6 went first.
 
 ## I3. Give the author the reviewer's rules, and require a check that proves each stage (open)
 

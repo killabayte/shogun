@@ -252,7 +252,9 @@ class ShogunTest(unittest.TestCase):
 
     def test_local_dataset_changes_and_missing_access(self):
         path = self.project / "partner matrix.txt"
+        (self.run.parent / ".gitignore").write_text("*.tmp\n")
         opened = self.cli("init", "--source", path, stdin="Plan using this matrix")
+        self.assertEqual((self.run.parent / ".gitignore").read_text(), "*.tmp\n*\n")
         self.assertEqual(opened["status"], "needs_input")
         self.assertIn(str(path), opened["requests"][0])
         self.run = Path(opened["run"])

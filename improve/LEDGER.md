@@ -34,6 +34,6 @@ I11 on e6a372e. Publish the existing caller contract in the README. No helper or
 
 Earlier entry: the Kurama follow-up (I11) merged as #1. Merged since, outside a cycle: Astra 6.3 and the family table (#2), the planner default at `xhigh` (#3), the planner-only `draft --memory` (#4).
 Cause: the pre-release review by Fable 5.2 and Astra 6.3 reproduced two defects. A standalone `init` left the run visible to the project's Git (I2). A recorded clarification line that starts with `## ` cut the rest of the section out of what Shogun and Kagami read.
-Change: `init` writes `.shogun/plans/.gitignore`; step 4 of `SKILL.md` quotes recorded clarifications with `> `, as Shinobi does; the installer follows `CLAUDE_CONFIG_DIR`; the judge command names Astra 6.3; CI selects Python 3.12. Words the models read: 2,390 -> 2,390.
-Proof: `make test` (22 tests; the context-seed test checks the ignore file). The quoting step is `unproven`.
+Change: `init` makes sure `.shogun/plans/.gitignore` ends with a `*` line; step 4 of `SKILL.md` records clarifications as exact lines with `> ` before each, as Shinobi does; the installer follows `CLAUDE_CONFIG_DIR`; the judge command names Astra 6.3; CI selects Python 3.12. Words the models read: 2,390 -> 2,388.
+Proof: `make test` (22 tests; two of them check the ignore file, new and with an existing rule). The quoting step is `unproven`.
 Field check to do: in the runs of the next cycle, every recorded line under Clarifications starts with `> `.
