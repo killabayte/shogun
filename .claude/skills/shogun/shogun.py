@@ -21,7 +21,9 @@ DEFAULTS = {
     "reviewer": "gpt-6.3-astra", "reviewer_effort": "xhigh",
 }
 BLOCKING = {"critical", "major", "access"}
-# Item types of completed tool actions in Codex 0.167.0's exec JSONL stream (exec_events.rs).
+# Item types counted as tool actions, checked against Codex 0.179.0's exec JSONL stream (exec_events.rs). The
+# tool_call item, new in 0.178, stays out: a Code Mode model sends one for each `exec` cell, and the commands of
+# a cell are counted already. So a wait or an image view, which has no other item, is not counted.
 TOOL_ITEMS = {"command_execution", "file_change", "mcp_tool_call", "collab_tool_call", "web_search"}
 LEVELS = ["critical", "major", "medium", "low", "info", "access"]
 

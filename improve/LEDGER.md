@@ -37,3 +37,12 @@ Cause: the pre-release review by Fable 5.2 and Astra 6.3 reproduced two defects.
 Change: `init` makes sure `.shogun/plans/.gitignore` ends with a `*` line; step 4 of `SKILL.md` records clarifications as exact lines with `> ` before each, as Shinobi does; the installer follows `CLAUDE_CONFIG_DIR`; the judge command names Astra 6.3; CI selects Python 3.12. Words the models read: 2,390 -> 2,388.
 Proof: `make test` (22 tests; two of them check the ignore file, new and with an existing rule). The quoting step is `unproven`.
 Field check to do: in the runs of the next cycle, every recorded line under Clarifications starts with `> `.
+
+## Codex 0.178 follow-up · 2026-12-19 (candidate)
+
+Base a25b10c, outside a cycle. Issue #6.
+Cause: Codex 0.178.0-alpha.5 added four item types to the `exec --json` stream (`tool_call`, `function_call_output`, `hook_prompt`, `sub_agent_activity` in `exec_events.rs`; the same list at 0.179.0), and the watch item asked if `TOOL_ITEMS` now misses a tool action. Live Codex turns on an invented fixture answered it. `gpt-6.3-astra` works in Code Mode and runs every command in a cell of the tool `exec`. A new thread reports the command as `command_execution` and each cell as a `tool_call` item for `exec`. One live turn had four cells for two commands: one cell looked at an image and one waited for a command. A list with `tool_call` would add one count for each cell.
+Change: the list keeps its five types; the comment names the checked version, 0.179.0, and the reason; `test_codex_progress_log_keeps_metadata_only` sends the wrapper and still expects two actions. Words the models read: unchanged.
+Known limit: a wait (`sleep`) or an image view (`view_image`) arrives only as `tool_call` and is not counted. The progress log keeps no tool name, so it cannot tell them from the wrapper.
+Proof: `make test` (22 tests) on Python 3.9.6 and 3.14.4.
+Field check to do: none.

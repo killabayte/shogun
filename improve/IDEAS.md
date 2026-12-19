@@ -80,12 +80,12 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 - open: a progress stream for drafts (`--output-format stream-json`).
 - open: `SHOGUN_PLANNER=inherit`, so that a session on another model writes the plan itself. Decide from the share of runs with external drafts.
 - open: a `list` command for resuming.
-- open: CI on Python 3.9, the minimum the README promises (`.github/workflows/ci.yml`).
+- open: CI on Python 3.9, the minimum the README promises (`.github/workflows/ci.yml`). First data, 2026-12-19: `make test` passed on Python 3.9.6.
 - open: a held-out sample task, `h1`, invented, in another domain (for example an operations change with an ordering constraint). Until it exists, a wording change is compared on the public tasks only.
 - open: prove `SKILL.md` steps in a live session on the candidate: start in an empty folder with `claude --add-dir <worktree>` and call the candidate by its prefixed name, because `/shogun` runs the installed skill. Not tried yet.
 - open: after an explicit planner asks for input and the session becomes the author, `review` returns the old request until `draft` runs.
 - open: review small plans at `high`. Check with I5's review mode that the planted conflict is still caught.
-- watch: `TOOL_ITEMS` is pinned to Codex 0.167.0 (`shogun.py:24`).
+- done (Codex 0.178 follow-up): `TOOL_ITEMS` is checked against Codex 0.179.0 and keeps its five types. `tool_call`, new in 0.178, stays out: a model in Code Mode sends one for each `exec` cell, and the commands of a cell are counted already. A wait (`sleep`) or an image view (`view_image`) has no other item and is not counted. Check the list again when the Codex stream gains an item type.
 - watch: `--bare` may become the default for `claude -p`, and it does not use the subscription login. Drafts and the eval kit would then need an explicit mode.
 - rejected 0: the fresh reader as a gate inside the product. It would turn the kit's independent measure into a target. Reopen when the kit has a second measure.
 
