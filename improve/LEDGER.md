@@ -66,3 +66,14 @@ Known limits: the questions cover the decisions of these cases, not every way to
 Proof: `make test` (30 tests; the 8 new ones use fake providers and run the sample projects).
 Calls: 15 + 16, all with the skill at b7ed82a.
 Field check to do: none.
+
+## Existing options rule · 2026-12-20 (candidate)
+
+Base e721afd, outside a cycle. Issue #9, the second of two pull requests; I12.
+Cause: the reviewer had no rule for an avoidable service. It named the smaller option and often rated it `medium`, so the plan passed.
+Change: one rule in `REVIEW_INSTRUCTIONS` (I12). Shorter wording of the neighbouring lines pays for it: the bullets about a newcomer's questions and about consequential decisions, and the research line. The bullet on length is gone, because the Size rules and the rating rule cover it. The authors' text does not change. Words the models read: 2,388 -> 2,371.
+Prediction: `avoidable-service` is blocked in each of three runs; `necessary-service` and `longer-text` stay `reviewed`. One approved avoidable service or one blocked sound plan would disprove it.
+Proof: `evals/check.py --only` for the three reviews: the avoidable service was blocked in three of three runs (two of six before), and both sound plans were `reviewed`. `make test`, and the family suites of Kurama, Niten and Shinobi.
+Discarded on the way: two versions that also changed `plan-standard.md`. Their reviews gave the same result, but both lost the blind comparison (one `same`, one for the baseline), on public tasks only. They are not part of this change.
+Calls: 33 + 22 for all versions, beyond the limit of a cycle. The owner approved the calls after the first version.
+Field check to do: in the next five reviewed plans that add a dependency or service, count the blockers of this kind and those that the author disputed with success.

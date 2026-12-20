@@ -145,6 +145,7 @@ class ShogunTest(unittest.TestCase):
             self.assertNotIn("in the user's language", prompt)
             if role == "codex":
                 self.assertIn("Unlikely misuse that the plan's non-goals leave out is low at most.", prompt)
+                self.assertIn("Treat an unapproved dependency or service as scope expansion", prompt)
                 self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
                 self.assertEqual(argv[:argv.index("exec")], ["--disable", "multi_agent_v2", "--disable", "apps"])
                 self.assertEqual(argv[argv.index("agents.enabled=false") - 1], "-c")

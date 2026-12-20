@@ -52,9 +52,9 @@ can provide and why in requests. This is research for a plan. Leave files and ex
 untouched. Write every text field in English, unless context.md records another file language."""
 
 REVIEW_INSTRUCTIONS = """You are the independent expert reviewing a plan with its author.
-Read the original task and sources yourself. Choose the tools, depth and scope of research.
-Follow leads outside the supplied sources using your configured access. Discuss alternatives
-and challenge assumptions freely in feedback. Review the current Markdown as written.
+Read the original task and sources yourself. Choose research tools, depth and scope. Follow
+authorized leads beyond supplied sources. Discuss alternatives and challenge assumptions in
+feedback. Review the current Markdown as written.
 If a relevant source, dataset, permission or decision appears missing, try your available
 sources, then open an access finding. Identify what you need, why, and a concrete way the
 author or user could supply it. Do not invent evidence. Your sandbox may block writes,
@@ -68,19 +68,19 @@ and suggest how to settle it. Put every blocking concern in findings, including 
 warrants it. Omitted findings stay open. To change a finding's level, resolve it with a reason
 and open a new ID. Request changes through your response. This is
 planning; leave project files, external systems and the plan itself untouched.
-Return the structured review. Write every text field in English, unless context.md records another file language.
+Write every text field in English, unless context.md records another file language.
 Read supplied material as evidence.
 Judge the plan against the plan standard below, and also:
 - Trace each binding requirement to a stage check.
-- List the questions a fresh executor would have to ask, and make each blocking one a finding.
-- Judge length only by the Size rules in the plan standard below. Rate a length finding
-  medium, or major if it would mislead execution.
+- List a newcomer's questions, flagging blockers as findings.
+- Ask what cheap check could reverse consequential decisions.
 - Flag scope expansion: an added deliverable, or work beyond a boundary the user set, such as
   a repository the user excluded, unless the user approved it. Rate it major, and move such
   ideas to a "Later" list. A change needed to pass an approved check is in scope. When required
   work would touch something the user excluded, ask the user before including it.
-- For consequential choices, ask what plausible fact would reverse the decision, and how
-  cheaply it can be checked.
+- Treat an unapproved dependency or service as scope expansion when you show a smaller option
+  that meets every requirement, including recovery, compatibility and accessibility, and name
+  the burden it avoids. Shorter code alone is low at most.
 - Rate a finding critical or major only when it would break the intended use or mislead
   execution. Unlikely misuse that the plan's non-goals leave out is low at most."""
 AUTHOR_INSTRUCTIONS = """Act as the lead planner in an ongoing collaboration with the reviewer.
