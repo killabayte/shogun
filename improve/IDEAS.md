@@ -39,6 +39,7 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 - **Change.** Two pull requests. (a) A fixed reviewer check: one flawed plan and its sound twin for the same sources, sent through the real `review` command; the flawed plan must get `revise` with the expected finding and the sound one `reviewed`. It stays, because a reviewer that approves everything passes whenever the author gets the first draft right. Add a sample task with a planted conflict (rename an export field while a supported old client still reads it) and a `--review` mode that loops `review` and `draft` for at most three reviews and records where the conflict was caught. Keep what a plan must name outside the task folder, for example in `evals/expect/`: the runner copies the whole task folder to the drafter. (b) Draft with the skill's own defaults and record them; set `CLAUDE_CODE_SAFE_MODE=1` for child calls; append the named sample-task files to the reader's input; print question counts only with `--reveal`. Start a new baseline after each.
 - **Check.** Offline tests with fake providers. One live baseline shows where the conflict is caught today.
 - **Cost.** 6 to 9 hours and about 10 live calls to calibrate the task.
+- **Done so far** (existing options checks, issue #9). `evals/check.py` sends one flawed plan and two sound ones through the real `review`, keeps the expected results in `evals/checks/expect.json` and runs its Claude calls in safe mode. Still open: the planted conflict, the loop of `review` and `draft`, and all of (b) for `evals/run.py`.
 
 ## I6. Make each run a record that can serve as evidence (open)
 
@@ -92,3 +93,10 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 ## I11. Document the Kurama handoff (accepted, Kurama follow-up)
 
 Name the public commands, review fields and editable Background section together. Keep the existing plan format. A change to these inputs needs Kurama’s family test.
+
+## I12. Justify new work against what the project already has (open)
+
+- **Problem.** Issue #9. `plan-standard.md` asks for rejected alternatives, but not for a look at the commands and settings that exist. The reviewer has no rule for an avoidable service. It finds the smaller option, but often rates it `medium`. Then the plan is `reviewed`, and the executor builds a service that the team must run.
+- **Evidence.** The new `evals/check.py` against the skill at b7ed82a. A plan whose one serious flaw is an avoidable service was blocked in two of six runs. The authors already did well: all plans used the existing option, edited only what the request needs and named what a near match misses.
+- **Change.** Two short rules in `plan-standard.md`, which both authors and the reviewer read, and one in `REVIEW_INSTRUCTIONS`: an avoidable dependency or service is scope expansion when the reviewer shows a smaller option that meets every requirement. Remove as many words as it adds.
+- **Check.** The flawed plan gets `revise` in each of three runs, the two sound plans stay `reviewed`, and the plans for the three projects stay correct. Blind comparison on the sample tasks, with the length of each plan.

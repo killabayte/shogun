@@ -54,3 +54,15 @@ Cause: the reviewer got tools that a plan review does not need. A listing turn w
 Change: the review and consult calls carry `--disable multi_agent_v2`, `--disable apps` and `-c agents.enabled=false`. The README and the guide ask for Codex 0.145 or later, the first release with the key `agents.enabled`, and the README says that MCP tools stay available. The user's Codex configuration still applies: the reviewer keeps web search and the MCP servers that the user configured. Words the models read: unchanged.
 Proof: `test_multi_round_handoff_and_recovery` checks the three settings, fails on 2eb54f3 and passes here; `make test` (22 tests); Niten's family suite and Kurama's family suite with this Shogun. With the new settings the same listing held no `collaboration` tool, and the turn used 16,187 input tokens against 18,159 before.
 Field check to do: after a Codex upgrade, list the tools with the reviewer's flags.
+
+## Existing options checks · 2026-12-20 (candidate)
+
+Base b7ed82a, outside a cycle. Issue #9, the first of two pull requests. The skill does not change here.
+Cause: the kit could not show whether a plan uses what a project already has. It drafts only through the CLI and never runs `review`.
+Change: `evals/check.py` and `evals/checks/`. Three projects (a request that is already met, a setting for one environment, an option that misses a requirement) are planned by `draft` and by a session that writes the plan itself. Three fixed plans go through `review`: an avoidable service, the same service where a ten-second limit and the rules of the host make it necessary, and a sound plan that is longer than it has to be. One call without tools answers closed questions about the texts, with quotes; a script checks the quotes and compares the answers with `expect.json`. Words the models read: unchanged.
+Baseline (the skill at b7ed82a): all six author plans were right, and both sound plans were `reviewed`. The avoidable service was blocked in none of three runs with the third version of the fixed plans and in two of three with the final one. Astra named the smaller option each time; the level decided. This is the failure that the second pull request addresses (I12).
+Calibration: Astra found real flaws in the first versions of the fixed plans, among them a check that left a record in the live database, a retry interval that no check measured and a service whose start after a reboot nobody had settled. The retry worker and the cron command were then run in a scratch copy. Its review of the script showed wrong plans that a word search accepted, so closed questions replaced the search.
+Known limits: the questions cover the decisions of these cases, not every way to be wrong. One call reads all texts of a run together. The session starts at step 2 of `SKILL.md` and stops before the review.
+Proof: `make test` (30 tests; the 8 new ones use fake providers and run the sample projects).
+Calls: 15 + 16, all with the skill at b7ed82a.
+Field check to do: none.
