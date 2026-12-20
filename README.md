@@ -39,7 +39,7 @@ flowchart TD
 
 Both models can read sources and use the tools available to them. Opus can ask Astra to check a source before the first draft. If both models lack a required source, Shogun asks you for it. It continues the same run with your answer.
 
-Before the first draft, Shogun asks at most three questions, and only those that change the scope, order or acceptance of the work. Opus and Astra follow one plan standard, `plan-standard.md`. Every plan states its non-goals and the risks it does not guard against, and Astra rates a finding critical or major only when it would break the intended use.
+Before the first draft, Shogun asks at most three questions, and only those that change the scope, order or acceptance of the work. Opus and Astra follow one plan standard, `plan-standard.md`. Every plan states its non-goals and the risks it does not guard against, and Astra rates a finding critical or major only when it would break the intended use. A new dependency or service that you did not approve blocks the plan when Astra can show a smaller option that meets every requirement. Shorter code alone never does.
 
 Astra gives each finding an ID. The finding stays open until Astra closes it. Astra must review the current plan and close all critical, major and access findings. Opus then decides whether the plan is ready. When a blocker survives two revisions with no new decision from you, Shogun asks Astra for a concrete failure or asks you to decide. For optional work, Shogun can offer a Jira ticket or a local backlog entry. You decide what to create.
 

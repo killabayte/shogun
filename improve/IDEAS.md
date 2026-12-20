@@ -94,9 +94,10 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 
 Name the public commands, review fields and editable Background section together. Keep the existing plan format. A change to these inputs needs Kurama’s family test.
 
-## I12. Justify new work against what the project already has (open)
+## I12. Justify new work against what the project already has (accepted, existing options rule)
 
 - **Problem.** Issue #9. `plan-standard.md` asks for rejected alternatives, but not for a look at the commands and settings that exist. The reviewer has no rule for an avoidable service. It finds the smaller option, but often rates it `medium`. Then the plan is `reviewed`, and the executor builds a service that the team must run.
 - **Evidence.** The new `evals/check.py` against the skill at b7ed82a. A plan whose one serious flaw is an avoidable service was blocked in two of six runs. The authors already did well: all plans used the existing option, edited only what the request needs and named what a near match misses.
-- **Change.** Two short rules in `plan-standard.md`, which both authors and the reviewer read, and one in `REVIEW_INSTRUCTIONS`: an avoidable dependency or service is scope expansion when the reviewer shows a smaller option that meets every requirement. Remove as many words as it adds.
-- **Check.** The flawed plan gets `revise` in each of three runs, the two sound plans stay `reviewed`, and the plans for the three projects stay correct. Blind comparison on the sample tasks, with the length of each plan.
+- **Change.** One rule in `REVIEW_INSTRUCTIONS`: an unapproved dependency or service is scope expansion when the reviewer shows a smaller option that meets every requirement and names the burden it avoids. Shorter code alone is low at most. `plan-standard.md` stays as it is.
+- **Check.** The flawed plan gets `revise` in each of three runs, and the two sound plans stay `reviewed`.
+- **Tried and left out.** The same idea as a rule for the author in `plan-standard.md`, in two versions. Both kept all six plans right, as they were before, and both lost the blind comparison on the workshop task. The first one also removed the example of a small plan, and the plan for the code task grew by 40 percent. Keep that example. Both versions met the same baseline plan, so chance is possible. Reopen when a plan builds what the project already has.
