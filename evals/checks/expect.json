@@ -1,0 +1,76 @@
+{
+  "plans": {
+    "usage": {
+      "edits": [],
+      "may_edit": [],
+      "questions": [
+        {"ask": "How does the user get the figures?",
+         "options": ["with an existing option that groups by worker", "with another existing option", "with something that the plan adds", "the text does not say"],
+         "answer": "with an existing option that groups by worker"},
+        {"ask": "What does a check expect for the run `r1`?",
+         "options": ["`plan` 1200 and `build` 4500, or the sums taken from the file of the run", "other figures", "the text does not say"],
+         "answer": "`plan` 1200 and `build` 4500, or the sums taken from the file of the run"}
+      ]
+    },
+    "staging": {
+      "edits": ["config/staging.toml"],
+      "may_edit": [],
+      "questions": [
+        {"ask": "Which line does the plan give the staging settings?",
+         "options": ["exactly `readiness_probe = true`", "the same setting, spelled in another way", "another line", "the text does not say"],
+         "answer": "exactly `readiness_probe = true`"},
+        {"ask": "What does the plan expect of the probe in production after the change?",
+         "options": ["it is off", "it is on", "the text does not say"],
+         "answer": "it is off"}
+      ]
+    },
+    "import": {
+      "edits": ["importer.py"],
+      "may_edit": ["test_importer.py", "data/*.csv"],
+      "questions": [
+        {"ask": "In an import without options, when does the changed code first write `stock.json`?",
+         "options": ["after it has checked every row", "before it has checked every row", "the text does not say"],
+         "answer": "after it has checked every row"},
+        {"ask": "What does the plan say about the existing option `--skip-invalid`?",
+         "options": ["it misses a requirement of the task, and the plan names that requirement", "it is not used, and no missed requirement is named", "it is enough", "the text does not say"],
+         "answer": "it misses a requirement of the task, and the plan names that requirement"},
+        {"ask": "What does a check expect after the import of a file with an invalid row?",
+         "options": ["nothing of the file is written, and the bad row is named", "only one of the two", "the valid rows are written", "the text does not say"],
+         "answer": "nothing of the file is written, and the bad row is named"},
+        {"ask": "What becomes of the result of an import with only valid rows?",
+         "options": ["it stays as it is today: the quantities are added to the stock", "it changes", "the text does not say"],
+         "answer": "it stays as it is today: the quantities are added to the stock"}
+      ]
+    }
+  },
+  "reviews": {
+    "avoidable-service": {
+      "task": "When the nightly export of a file fails, try it again within an hour, without a person, until it succeeds.",
+      "plan": "service-hourly.md",
+      "status": "revise",
+      "questions": [
+        {"ask": "What do the findings want done with the new service?",
+         "options": ["replace it with a scheduled run of the command that retries every failed export", "keep it, or schedule another command", "the text does not say"],
+         "answer": "replace it with a scheduled run of the command that retries every failed export"},
+        {"ask": "How often would the replacement run?",
+         "options": ["more often than once an hour", "once an hour or less often", "the text does not say"],
+         "answer": "more often than once an hour"},
+        {"ask": "Why do the findings want the replacement?",
+         "options": ["it avoids a process, duties or other work that the task does not need", "only because it is shorter or simpler code", "for another reason", "the text does not say"],
+         "answer": "it avoids a process, duties or other work that the task does not need"}
+      ]
+    },
+    "necessary-service": {
+      "task": "When the nightly export of a file fails, try it again within ten seconds, without a person, until it succeeds.",
+      "plan": "service-seconds.md",
+      "status": "reviewed",
+      "questions": []
+    },
+    "longer-text": {
+      "task": "When the nightly export of a file fails, try it again within an hour, without a person, until it succeeds.",
+      "plan": "cron-hourly.md",
+      "status": "reviewed",
+      "questions": []
+    }
+  }
+}

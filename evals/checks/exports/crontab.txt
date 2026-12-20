@@ -1,0 +1,1 @@
+0 2 * * * cd /srv/exports && for f in in/*.csv; do python3 export.py run "$(basename "$f")"; done

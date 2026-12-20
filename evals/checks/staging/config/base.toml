@@ -1,0 +1,3 @@
+port = 8080
+readiness_probe = false
+replicas = 1

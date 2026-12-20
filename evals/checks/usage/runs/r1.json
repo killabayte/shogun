@@ -1,0 +1,5 @@
+[
+  {"worker": "plan", "model": "large", "tokens": 1200},
+  {"worker": "build", "model": "large", "tokens": 4000},
+  {"worker": "build", "model": "small", "tokens": 500}
+]
