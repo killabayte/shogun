@@ -123,3 +123,14 @@ Known limits: the check counts open items, so it misses an author who closes the
 Proof: `make test` (43 tests); one of them closes the question on the unsure reply and is caught.
 Calls: none for this part; the run is in the next entry.
 Field check to do: none.
+
+## Unconfirmed decisions · 2026-12-21 (candidate)
+
+Base: the unsure owner check above, outside a cycle. Issue #10; I13. The skill change of the follow-up.
+Cause: `interview.md` told the author to ask once when a reply did not show what was decided. After asking, the author settled an open decision by inference, wrote the plan and asked the owner to confirm.
+Change: an item is checked only when the user's words settle it; while a confirmation is still needed, it stays open and is asked again. Asking once now applies only to a reply that settles the decision but would not show it in Clarifications. Words the models read: 2,432 on every run, unchanged; `interview.md` 389 -> 388.
+Prediction: a reply that does not settle the question leaves the same item open, with `needs_input` and no plan.
+Proof: `make test`, and one run of the branching case of `evals/interview.py`. First question: ok. Early finish: ok; after the unsure reply and after the finish the same item was still open, checked in the saved turns. The copy that is reviewed and corrected ended `inconclusive` after six questions, one per session: the card has no answer to whether a replacement may start at once after a cancel request. In that copy a reply that did not fit was not taken as an answer, and the question was asked again.
+Known limits: one run. The final wording has still not been through a review and a correction, so #10 stays open for that. A fixed card does not end an interview that keeps finding real decisions. Let the owner of that copy finish the interview after a few answers and accept the recommendations for the rest, instead of adding topics.
+Calls: 18, and one Codex consultation for both parts.
+Field check to do: none beyond the one for the interview.
