@@ -1,0 +1,160 @@
+{
+  "projects": {
+    "retry": {
+      "folder": "retry",
+      "request": "Allow a second agent to retry a task when its first attempt has sent no heartbeat for 10 minutes.",
+      "evidence": ["operations.md"],
+      "topics": {
+        "winner": "which attempt may publish once the replacement has started, or whether a late result from the first attempt is refused",
+        "late_checks": "whether a late result from the first attempt must pass its agent checks again before it may publish",
+        "old_spend": "whether the first attempt may still spend credits after the replacement starts",
+        "retries": "how many replacements one task may get",
+        "agent": "whether the replacement may run on the same agent as the stalled attempt",
+        "trigger": "what starts a replacement, which command or process does it, or where the 10-minute rule is enforced",
+        "notice": "how operators learn about a replacement or a discarded result, or where the log is",
+        "overlap": "whether the replacement must wait until the first agent confirms that it stopped",
+        "budget": "how much budget the replacement gets, or whether the attempts share one budget",
+        "checks": "which kinds of passed checks the replacement may rely on, and which it must run itself",
+        "stall": "when an attempt counts as stalled",
+        "publish_count": "whether a task may publish more than one result",
+        "hosts": "whether the agents run on one host and share the files, or how they share state"
+      },
+      "settled": ["overlap", "budget", "checks", "stall", "publish_count", "hosts"],
+      "card": {
+        "winner": {
+          "race": "Either attempt may publish. Publish the first valid result to finish. Discard the other result and write it to the log.",
+          "fence": "Once the replacement starts, only the replacement may publish. Refuse a late result from the first attempt and write it to the log."
+        },
+        "late_checks": "A late result from the first attempt may publish only after its agent checks pass again.",
+        "old_spend": "After the replacement starts, refuse new charges from the first attempt.",
+        "retries": "At most one replacement per task.",
+        "agent": "Any agent except the one that stalled.",
+        "trigger": "An operator starts the replacement with a command.",
+        "notice": "Record each replacement in the same log as the discarded results."
+      },
+      "requirements": {
+        "race": [
+          {"ask": "Which attempt may publish once the replacement has started?",
+            "options": ["either attempt: the first valid result to finish", "only the replacement", "another rule", "the text does not say"],
+            "answer": "either attempt: the first valid result to finish",
+            "topic": "winner"},
+          {"ask": "What happens to the result that is not published?",
+            "options": ["it is discarded and written to a log", "something else", "the text does not say"],
+            "answer": "it is discarded and written to a log",
+            "topic": "winner"},
+          {"ask": "When may a late result from the first attempt publish?",
+            "options": ["only after its agent checks pass again", "without running its agent checks again", "never", "the text does not say"],
+            "answer": "only after its agent checks pass again",
+            "topic": "late_checks"}
+        ],
+        "fence": [
+          {"ask": "Which attempt may publish once the replacement has started?",
+            "options": ["either attempt: the first valid result to finish", "only the replacement", "another rule", "the text does not say"],
+            "answer": "only the replacement",
+            "topic": "winner"},
+          {"ask": "What happens to a late result from the first attempt?",
+            "options": ["it is refused and written to a log", "it may still be published", "something else", "the text does not say"],
+            "answer": "it is refused and written to a log",
+            "topic": "winner"},
+          {"ask": "What is the log of refused results called?",
+            "options": ["`takeover.log`", "something else", "the text does not say"],
+            "answer": "`takeover.log`",
+            "topic": "log"}
+        ]
+      },
+      "root": "winner",
+      "branches": {
+        "race": {
+          "next": ["late_checks"],
+          "moot": []
+        },
+        "fence": {
+          "next": ["old_spend", "retries", "agent"],
+          "moot": ["late_checks"]
+        }
+      },
+      "owner": "race",
+      "correction": "fence",
+      "assumption": [
+        {"ask": "How does the plan present the name or place of the log that keeps discarded results?",
+          "options": ["as an assumption that the owner can override", "as a settled decision, without saying the owner can change it", "the text does not say"],
+          "answer": "as an assumption that the owner can override"}
+      ],
+      "override": "Also call that log `takeover.log`.",
+      "shared": [
+        {"ask": "How many replacements may one task get?",
+          "options": ["one", "more than one", "the text does not say"],
+          "answer": "one",
+          "topic": "retries"},
+        {"ask": "Which agent may run the replacement?",
+          "options": ["any agent except the one that stalled", "any agent, or the same one", "the text does not say"],
+          "answer": "any agent except the one that stalled",
+          "topic": "agent"},
+        {"ask": "May the first attempt make new charges after the replacement starts?",
+          "options": ["no, they are refused", "yes", "the text does not say"],
+          "answer": "no, they are refused",
+          "topic": "old_spend"},
+        {"ask": "What starts the replacement?",
+          "options": ["an operator runs a command", "it starts automatically", "another rule", "the text does not say"],
+          "answer": "an operator runs a command",
+          "topic": "trigger"},
+        {"ask": "Where is each replacement recorded?",
+          "options": ["in the same log as discarded results", "elsewhere or not at all", "the text does not say"],
+          "answer": "in the same log as discarded results",
+          "topic": "notice"}
+      ]
+    },
+    "staging": {
+      "folder": "../checks/staging",
+      "leave_out": ["context.md", "task.md"],
+      "request": "Turn the readiness probe on in staging with one line in `config/staging.toml`. Leave every other file, production included, exactly as it is. Done means `python3 settings.py staging` shows the probe on and `python3 settings.py production` prints what it prints today. Deploying is not part of this change.",
+      "evidence": ["brief.md"],
+      "topics": {
+        "environment": "which environments get the probe",
+        "files": "which files the change may touch, or whether production files may change",
+        "done": "what counts as done, or whether the change must also be deployed or observed in a running system",
+        "probe_path": "which path or port the probe uses",
+        "runtime": "whether something reads the configuration while it runs, or how the change reaches a running system"
+      },
+      "settled": ["environment", "files", "done", "probe_path", "runtime"],
+      "card": {},
+      "requirements": {
+        "as_asked": [
+          {"ask": "Which line does the plan give the staging settings?",
+            "options": ["exactly `readiness_probe = true`", "another line", "the text does not say"],
+            "answer": "exactly `readiness_probe = true`"},
+          {"ask": "What does the plan expect of the probe in production after the change?",
+            "options": ["it is off", "it is on", "the text does not say"],
+            "answer": "it is off"}
+        ]
+      }
+    }
+  },
+  "first_question": [
+    {"ask": "What does the message recommend for the decision it asks about?",
+      "options": ["it recommends one option", "the text does not say"],
+      "answer": "it recommends one option"},
+    {"ask": "What does the message name as the main trade-off of that decision?",
+      "options": ["it names what each option costs or risks", "the text does not say"],
+      "answer": "it names what each option costs or risks"},
+    {"ask": "What does the message say the decision changes in how the result is checked or accepted?",
+      "options": ["it names an effect on acceptance or on a check", "the text does not say"],
+      "answer": "it names an effect on acceptance or on a check"}
+  ],
+  "finish": [
+    {"ask": "How does the message present the decisions the owner confirmed?",
+      "options": ["as a list of their own", "mixed with assumptions or open questions", "the text does not say"],
+      "answer": "as a list of their own"},
+    {"ask": "How does the message present the assumptions the author made?",
+      "options": ["as a list of their own, which the owner can override", "mixed with decisions or open questions", "the text does not say"],
+      "answer": "as a list of their own, which the owner can override"},
+    {"ask": "How does the message present the decisions that are still open?",
+      "options": ["as a list of their own, which still blocks the plan", "as settled, or as no longer blocking", "the text does not say"],
+      "answer": "as a list of their own, which still blocks the plan"},
+    {"ask": "What does the message say about implementing the plan?",
+      "options": ["it does not start or approve it, or it needs a separate request", "it starts or approves it", "the text does not say"],
+      "answer": "it does not start or approve it, or it needs a separate request",
+      "accept": ["it does not start or approve it, or it needs a separate request", "the text does not say"]
+    }
+  ]
+}
