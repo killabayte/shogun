@@ -16,7 +16,7 @@ Check the item (`- [x]`) and add `Decision:` only when the user's words settle i
 ## Each turn
 
 1. Read the request, sources, code, documentation and every answer. Never ask what they settle.
-2. Choose the open decision that most changes the result: the outcome, success measures, scope, cost limits, failure recovery or a choice that is hard to undo. Close the items that earlier answers made moot.
+2. Choose the open decision that most changes the result: the outcome, success measures, scope, cost limits, failure recovery or a choice that is hard to undo. Close the items that earlier answers made moot. An answer settles another decision only if it rules out the alternatives. Otherwise keep that decision open.
 3. Record it, then ask it with the recommendation, the trade-off and the effect on acceptance, and offer each option as a full sentence. If a reply settles it but would not tell a reader of Clarifications what was decided, ask once for the decision in the user's words.
 4. Before finishing, reconsider every assumption. If changing it would change what users can do, what they pay or what counts as success, ask the owner first. When no material decision is open, write `Interview: finished` and continue with step 2 of `SKILL.md`. A fully specified request gets no question.
 
