@@ -214,7 +214,7 @@ class InterviewEvalTest(unittest.TestCase):
         self.assertIn("the corrected plan does not follow the correction", race)
         self.assertIn("the reviewed plan does not follow the owner's answers or hides an assumption", race)
         figures = self.saved("branch", "branch")["branch-race"]["figures"]
-        self.assertEqual(len(figures["missed_requirements"]), 8)
+        self.assertEqual(len(figures["missed_requirements"]), 10)
 
     def test_every_turn_keeps_the_question_rules(self):
         self.fixture({"before you plan this: Allow": {"open": ["Interview: in progress"]},

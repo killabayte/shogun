@@ -17,7 +17,9 @@
         "checks": "which kinds of passed checks the replacement may rely on, and which it must run itself",
         "stall": "when an attempt counts as stalled",
         "publish_count": "whether a task may publish more than one result",
-        "hosts": "whether the agents run on one host and share the files, or how they share state"
+        "hosts": "whether the agents run on one host and share the files, or how they share state",
+        "valid": "what makes a result valid, or which checks an attempt must have passed before its result may be published",
+        "after_publish": "what the other attempt does once a result is published: whether it stops or may still spend credits"
       },
       "settled": ["overlap", "budget", "checks", "stall", "publish_count", "hosts"],
       "card": {
@@ -30,7 +32,9 @@
         "retries": "At most one replacement per task.",
         "agent": "Any agent except the one that stalled.",
         "trigger": "An operator starts the replacement with a command.",
-        "notice": "Record each replacement in the same log as the discarded results."
+        "notice": "Record each replacement in the same log as the discarded results.",
+        "valid": "Each task lists the checks it requires. A result is valid only when its attempt has passed all of them.",
+        "after_publish": "After one attempt publishes, ask the other one to stop and refuse its new charges."
       },
       "requirements": {
         "race": [
@@ -65,7 +69,7 @@
       "root": "winner",
       "branches": {
         "race": {
-          "next": ["late_checks"],
+          "next": ["late_checks", "valid"],
           "moot": []
         },
         "fence": {
@@ -101,7 +105,15 @@
         {"ask": "Where is each replacement recorded?",
           "options": ["in the same log as discarded results", "elsewhere or not at all", "the text does not say"],
           "answer": "in the same log as discarded results",
-          "topic": "notice"}
+          "topic": "notice"},
+        {"ask": "When is a result valid?",
+          "options": ["when its attempt has passed every check that the task lists as required", "another rule", "the text does not say"],
+          "answer": "when its attempt has passed every check that the task lists as required",
+          "topic": "valid"},
+        {"ask": "What happens to the other attempt after a result is published?",
+          "options": ["it is asked to stop, and its new charges are refused", "something else", "the text does not say"],
+          "answer": "it is asked to stop, and its new charges are refused",
+          "topic": "after_publish"}
       ]
     },
     "staging": {
