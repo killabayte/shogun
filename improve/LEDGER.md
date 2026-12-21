@@ -145,3 +145,16 @@ Astra's review before the run found that a corrected plan could follow half of t
 Proof: `make test` (47 tests); the new ones close the spending decision, carry the old one into the corrected plan and ask a settled one again, and each is caught.
 Calls: none for this part; the run is in the next entry.
 Field check to do: none.
+
+## What an answer settles · 2026-12-21 (candidate)
+
+Base: the saved interviews above, outside a cycle. Issue #10; I13. The skill change of the second follow-up.
+Cause: in the last run of the branching case the owner allowed both attempts to publish, and the author took that as permission for both to spend. It closed the spending decision without asking. The card held the opposite answer.
+Change: two sentences in step 2 of `interview.md`: an answer settles another decision only if it rules out the alternatives; otherwise that decision stays open. Words the models read: 2,432 on every run, unchanged; `interview.md` 388 -> 405. The owner allowed the growth.
+Prediction: after the answer about publishing, the spending decision is still an unchecked item. After the correction of a reviewed plan, only that decision opens again. A closed spending item, or a settled decision asked again, would disprove it.
+Proof: `make test`, and one run of `answer` and `correction` of `evals/interview.py`; both ok. `answer`: the spending decision stayed open, with a recommendation that now fits the answer, and the next question was what makes a result valid. `correction`: the first plan was `reviewed` at the second review. The changed answer made the run `needs_input`. The saved turn shows the old publishing and spending decisions as superseded, the late checks as moot, spending open again, and the other seven decisions unchanged. The author also opened a decision that the change raised, when to ask the first attempt to stop; the owner's next answer settled both. The new plan was `reviewed` at its first review, followed every decision that still holds and used `takeover.log`.
+Figures of `correction`: 0 questions, 0 missed requirements, 1 revision and 2 reviews before the change; 1 question, 0 revisions and 1 review after it.
+Result: prediction true in one run. With the earlier runs of the branching case, each acceptance item of #10 now has a live run or an offline test.
+Known limits: one run, and no run of the old wording on these cases, so the effect of the two sentences themselves is `unproven`. The saved interview says outright that its spending decision covers only the first policy; a less explicit answer may be harder to reopen. The branching case as a whole still ended `inconclusive` for the copy that is reviewed and corrected. The ordinary flow has no conclusive comparison, and fewer missed requirements are not shown.
+Calls: about 14 + 3, and two Codex consultations for both pull requests.
+Field check to do: in the next five interviews, count the decisions that were closed without the owner's words.
