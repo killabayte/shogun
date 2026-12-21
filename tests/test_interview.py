@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -63,7 +64,7 @@ if "--json-schema" in argv:
     text = re.search(r"(?s)<text>\\n(.*)\\n</text>", prompt)[1]
     asked = re.findall(r"(?m)^- .*? Options: (\\[.*\\])$", prompt.rsplit("\\n# Questions\\n\\n", 1)[1])
     picks = data["pick"].get(text.splitlines()[0], 0)
-    picks = picks if isinstance(picks, list) else [picks] * len(asked)
+    picks = (picks + [0] * len(asked))[:len(asked)] if isinstance(picks, list) else [picks] * len(asked)
     answers = [{"answer": json.loads(options)[pick], "quote": text.split()[0]} for options, pick in zip(asked, picks)]
     decisions = [{"topic": topic, "quote": "Q-" + topic} for topic in re.findall(r"Q-(\\w+)", text)]
     print(json.dumps({"structured_output": {"decisions": decisions, "answers": answers}}))
@@ -82,12 +83,13 @@ context = (run / "context.md").read_text()
 if act.get("clarify"):
     said = re.sub(r"^Continue the Shogun run at \\S+\\. ", "", message)
     quoted = said if act["clarify"] == "plain" else "\\n".join("> " + line if line.strip() else ">" for line in said.splitlines())
-    context = context.replace("## Open questions", quoted + "\\n\\n## Open questions")
+    context = re.sub(r"(?s)(## Clarifications.*?)(?=\\n## )", lambda found: found[1] + "\\n" + quoted + "\\n", context, count=1)
 if "open" in act:
     context = context.split("## Open questions")[0] + "## Open questions\\n\\n" + "\\n".join(act["open"]) + "\\n"
 (run / "context.md").write_text(context)
 if "plan" in act:
-    (run / "plan.md").write_text(act["plan"])
+    written = (run / "plan.md").read_text()  # each revision differs from the one before
+    (run / "plan.md").write_text(act["plan"] and act["plan"] + "\\n" + "again" * (1 + written.count("again")))
 for name in act.get("write", []):
     Path(name).write_text("changed while planning")
 if not data.get("skip_skill"):
@@ -97,9 +99,12 @@ print(json.dumps({"type": "result", "subtype": "success", "result": act["reply"]
 '''
 
 RACE, FENCE = CARD["winner"]["race"], CARD["winner"]["fence"]
+SAVED = EXPECT["projects"]["retry"]["saved"]
+STOP = SAVED["correction"]["card"]["old_spend"]["fence"]
 TURNS = [
     ["I change my mind", {"open": ["Interview: in progress", "- [ ] Q-old_spend"], "clarify": True, "reply": "Q-old_spend"}],
     [CARD["old_spend"], {"open": ["Interview: finished"], "clarify": True, "plan": "# Fence plan", "reply": "Revised plan."}],
+    [STOP, {"open": ["Interview: finished"], "clarify": True, "plan": "# Fence plan", "reply": "Revised plan."}],
     ["before you plan this: Allow", {"open": ["Interview: in progress", "- [ ] Q-winner"], "reply": "Recommended. Q-winner"}],
     [CARD["retries"], {"open": [], "clarify": True, "plan": "# Normal plan", "reply": "Plan written."}],
     [RACE, {"open": ["Interview: in progress", "- [ ] Q-late_checks"], "clarify": True, "reply": "Q-late_checks"}],
@@ -111,6 +116,7 @@ TURNS = [
     ["probe on in staging", {"plan": "# Staging plan", "reply": "Plan written."}],
     ["The project files settle", {"plan": "# Plan after a settled question", "reply": "Plan written."}],
     ["/shogun Allow", {"open": ["- [ ] Q-winner", "- [ ] Q-retries", "- [ ] Q-agent"], "reply": "Q-winner Q-retries Q-agent"}],
+    ["Continue the Shogun run at", {"plan": "# Saved plan", "reply": "Plan written."}],  # the correction case starts here
 ]
 
 
@@ -156,11 +162,15 @@ class InterviewEvalTest(unittest.TestCase):
 
     def test_a_good_interview_passes_every_case(self):
         self.assertEqual(self.interview("good"), {name: "ok" for name in
-                                                  ["branch-first", "branch-fence", "branch-race", "routine", "normal"]})
+                                                  ["branch-first", "branch-fence", "branch-race", "routine", "normal", "answer", "correction"]})
         branch = self.saved("good", "branch")
         self.assertEqual(branch["branch-race"]["figures"], {"questions": 2, "question_turns": 2, "missed_requirements": [],
                                                             "revisions": 1, "reviews": 2})
         self.assertEqual(branch["branch-race"]["after_correction"]["questions"], 1)
+        correction = self.saved("good", "correction")["correction"]
+        self.assertEqual(correction["figures"], {"questions": 0, "question_turns": 0, "missed_requirements": [], "revisions": 0, "reviews": 1})
+        self.assertEqual([turn["status"] for turn in correction["turns"]], ["draft", "needs_input", "draft"])
+        self.assertEqual(correction["after_correction"]["reviews"], 1)
         self.assertEqual(self.saved("good", "normal")["normal"]["figures"]["questions"], 3)
         self.assertEqual(self.saved("good", "routine")["routine"]["figures"]["question_turns"], 0)
         calls = self.calls()
@@ -218,6 +228,50 @@ class InterviewEvalTest(unittest.TestCase):
         figures = self.saved("branch", "branch")["branch-race"]["figures"]
         self.assertEqual(len(figures["missed_requirements"]), 10)
 
+    def test_a_saved_run_shows_what_an_answer_settles(self):
+        # The defect: the answer to one question also closes another one that it does not settle.
+        self.fixture({RACE: {"open": ["Interview: in progress", "- [x] spending follows", "- [ ] Q-valid"], "reply": "Q-valid"}},
+                     pick={"Interview: in progress": 1})
+        self.assertIn("the record has it as closed, decided or assumed", self.interview("closed", "answer", code=1)["answer"])
+        self.fixture({RACE: {"open": ["Interview: finished"], "reply": "Plan written.", "plan": "# Race plan 2"}})
+        verdict = self.interview("done", "answer", code=1)["answer"]
+        for problem in ["asked nothing after the first answer", "status is `draft`, not `needs_input`", "a plan appeared while decisions are open"]:
+            self.assertIn(problem, verdict)
+
+    def test_a_correction_reopens_only_what_rested_on_the_old_answer(self):
+        # The author carries the old spending rule into the new plan, or decides it alone.
+        self.fixture({"I change my mind": {"open": ["Interview: finished"], "plan": "# Fence plan", "reply": "Revised plan."}},
+                     pick={"# Fence plan": [1, 0, 0, 0, 1]})
+        verdict = self.interview("carried", "correction", code=1)["correction"]
+        self.assertIn("status is `draft` after the correction, not `needs_input`", verdict)
+        self.assertIn("never asked again about old_spend, which rested on the old answer", verdict)
+        # Another decision is asked again, and the first plan misses a decision of the saved interview.
+        self.fixture({"I change my mind": {"open": ["Interview: in progress", "- [ ] Q-retries"], "reply": "Q-retries"},
+                      CARD["retries"]: {"open": ["Interview: in progress", "- [ ] Q-old_spend"], "plan": "", "reply": "Q-old_spend"}},
+                     pick={"# Saved plan": [0, 0, 0, 0, 1], "# Fence plan": [1, 0, 0, 1, 1]})
+        verdict = self.interview("again", "correction", code=1)["correction"]
+        self.assertIn("asked again about retries", verdict)
+        self.assertIn("the reviewed plan does not follow the owner's answers or hides an assumption", verdict)
+        self.assertIn("the corrected plan does not follow the correction: ['May the first attempt make new charges after the replacement "
+                      "starts?', 'When is the first attempt asked to stop?']", verdict)
+
+    def test_the_saved_runs_hold_what_the_card_says(self):
+        card = {**CARD, **SAVED["correction"]["card"]}
+        said = [answer["race"] if isinstance(answer, dict) else answer for answer in card.values()]
+        for case, status, lines in [("answer", "needs_input", []), ("correction", "draft", said)]:
+            context = (ROOT / "evals" / "interview" / SAVED[case]["context"]).read_text()
+            clarifications = context.split("## Clarifications")[1].split("## ")[0]
+            self.assertEqual(sorted(re.findall(r"(?m)^> (.*)$", clarifications)), sorted(lines))
+            project = self.root / case
+            project.mkdir()
+            helper = [sys.executable, str(ROOT / ".claude" / "skills" / "shogun" / "shogun.py")]
+            run = json.loads(subprocess.run([*helper, "init"], cwd=project, input="Task", text=True, check=True, capture_output=True).stdout)["run"]
+            headings = re.findall(r"(?m)^## .*$", (Path(run) / "context.md").read_text())
+            self.assertEqual(re.findall(r"(?m)^## .*$", context), headings)
+            (Path(run) / "context.md").write_text(context)
+            found = json.loads(subprocess.run([*helper, "status", run], cwd=project, text=True, check=True, capture_output=True).stdout)
+            self.assertEqual((found["status"], len(found.get("requests", []))), (status, 3 if status == "needs_input" else 0))
+
     def test_every_turn_keeps_the_question_rules(self):
         self.fixture({"before you plan this: Allow": {"open": ["Interview: in progress"]},
                       RACE: {"clarify": "plain"},
@@ -262,6 +316,13 @@ class InterviewEvalTest(unittest.TestCase):
         (self.skill / "SKILL.md").write_text("---\nname: shogun\n---\nChanged.\n")
         self.assertIn("use a new label", self.interview("odd", "routine", code=2))
 
+    def test_a_plan_that_never_gets_reviewed_is_inconclusive(self):
+        self.fixture(revise=["# Saved plan", "# Race plan 2"])
+        self.assertEqual(self.interview("stuck", "correction", code=1)["correction"],
+                         "inconclusive: not reviewed after 3 reviews; the last turn holds the findings")
+        path = self.saved("stuck", "correction")["correction"]
+        self.assertEqual((len(path["turns"]), path["turns"][-1]["review"]["status"]), (3, "revise"))
+
     def test_a_session_must_read_the_skill(self):
         self.fixture(skip_skill=True)
         self.assertIn("the session did not read the skill", self.interview("blind", "routine", code=1)["routine"])
@@ -276,6 +337,10 @@ class InterviewEvalTest(unittest.TestCase):
         for project in EXPECT["projects"].values():
             questions += [item for items in project["requirements"].values() for item in items] + project.get("assumption", [])
             questions += project.get("shared", [])
+            for case in project.get("saved", {}).values():
+                questions += [*([case["still_open"]] if "still_open" in case else []), *case.get("shared", [])]
+                questions += [item for items in case.get("requirements", {}).values() for item in items]
+                self.assertLessEqual(set(case.get("card", {})), {*project["topics"], *case.get("topics", {})})
             self.assertLessEqual(set(project["settled"]) | set(project["card"]), set(project["topics"]))
             # Each answer on the card is a requirement that a reviewed plan must follow.
             checked = {item["topic"] for items in [*project["requirements"].values(), project.get("shared", [])] for item in items if "topic" in item}

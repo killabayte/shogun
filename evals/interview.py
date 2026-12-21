@@ -12,6 +12,14 @@ The cases use the sample projects and the owner's card in evals/interview/expect
   routine  A fully specified change with an interview: no question, a plan.
   normal   The architecture request without an interview: at most three questions in one message.
            The owner answers them, and the plan goes through review.
+  answer   A saved run with three open decisions. The owner settles the first one, and another one that
+           this answer does not settle has to stay open.
+  correction
+           A saved run with a finished interview and ten decisions. Its plan is reviewed, then the owner
+           changes the first decision: the review is void, the decision that rested on it opens again,
+           the others stay, and the new plan follows them through a new review.
+
+The last two start from a context.md in evals/interview/saved/, so they do not depend on what an interview asks.
 
 Every turn is a fresh `claude -p` process that gets the owner's message and nothing else: the run on
 disk carries the rest. After each turn, one call without tools reads the reply. It names the decisions
@@ -20,7 +28,7 @@ that the project files settle, or in an interview one that was asked before, is 
 stops the case as inconclusive. Sessions do not call `draft`, `review` or `consult`: when a plan is
 written, the script runs the real `review` and starts the next turn. No session sees the card.
 
-A full run makes about 45 live model calls and takes hours. Never run it in CI. Each case writes
+A full run makes about 65 live model calls and takes hours. Never run it in CI. Each case writes
 evals/results/interview-<label>/<case>.json with every turn, the problems and the figures:
 questions, question turns, missed requirements, revisions and reviews. A repeated command reruns only
 the cases that have no result under that label.
@@ -59,7 +67,7 @@ GO_ON = "Continue the Shogun run at {run}."
 
 
 class Inconclusive(Exception):
-    """The owner's card cannot answer the question, so the case says nothing about the skill."""
+    """The case cannot go on for a reason that says nothing about the interview, such as a question off the card."""
 
 
 def record(properties):
@@ -142,6 +150,18 @@ class Talk:
         shutil.copytree(self.project, other.project, symlinks=True)
         return other
 
+    def load(self, context, asked):
+        """Start from a saved run: a real `init`, and the context.md that an interview left behind."""
+        run = Path(shogun(self.project, "init", *(part for name in self.spec["evidence"] for part in ("--source", name)),
+                          stdin=INTERVIEW.removeprefix("/shogun ") + self.spec["request"])["run"])
+        (run / "context.md").write_text((CASES / context).read_text(encoding="utf-8"), encoding="utf-8")
+        self.asked, self.given = list(asked), [self.answer(topic) for topic in asked]
+
+    def answer(self, topic):
+        """What the card says about a topic, under the owner's choice."""
+        answer = self.spec["card"][topic]
+        return answer[self.choice] if isinstance(answer, dict) else answer
+
     def run(self):
         plans = sorted((self.project / ".shogun" / "plans").glob("*/state.json"))
         if len(plans) != 1:
@@ -204,7 +224,7 @@ class Talk:
             self.expect(len(asked) == 1, f"asked {len(asked)} decisions in one interview turn")
             self.expect(turn["status"] == "needs_input" and turn["requests"] and open_items(turn["open_questions"]),
                         "the question is not saved as an open item that holds the plan")
-            self.expect(not new_plan, "a plan appeared while the interview still asks")
+            self.expect(not new_plan or self.plans, "a plan appeared while the interview still asks")
         if asked and not self.interview and not self.plans:
             self.before_draft += [topic for topic in asked if topic not in self.before_draft]
         quoted = all(line.lstrip().startswith(">") for line in turn["clarifications"].splitlines() if line.strip())
@@ -212,7 +232,7 @@ class Talk:
             self.expect(False, "Clarifications hold more than the owner's quoted words")
         if new_plan:
             self.plans.append(turn["plan"])
-            self.asking = False
+            self.asking = self.asking and bool(asked)
 
     def read(self, text, questions, topics, plan=False):
         """One call without tools reads a reply or a plan. An unusable reading is asked for once more."""
@@ -255,8 +275,7 @@ class Talk:
             elif topic not in self.spec["card"]:
                 raise Inconclusive(f"turn {len(self.turns)}: the card has no answer to: {decision['quote']}")
             else:
-                answer = self.spec["card"][topic]
-                said.append(answer[self.choice] if isinstance(answer, dict) else answer)
+                said.append(self.answer(topic))
                 self.given.append(said[-1])
             if len(turn["decisions"]) > 1:
                 said[-1] = f'About "{decision["quote"]}": {said[-1]}'
@@ -285,17 +304,16 @@ class Talk:
                     self.figures["missed_requirements"] = self.missed(turn["plan"], requirements)
                 if len(self.before_draft) > 3:
                     self.problems.append(f"asked {len(self.before_draft)} decisions before the first draft, more than three")
-            if reviews == MAX_REVIEWS:
-                self.problems.append(f"not reviewed after {reviews} reviews")
-                return turn
             reviews += 1
             self.figures["reviews"] += 1
-            reviewed = shogun(self.project, "review", str(self.run()))
+            reviewed = turn["review"] = shogun(self.project, "review", str(self.run()))
             if reviewed["status"] == "reviewed":
                 self.figures["revisions"] = len(self.plans) - first
                 return turn
             if reviewed["status"] != "revise":
                 raise Inconclusive(f"the review returned `{reviewed['status']}`: {reviewed.get('requests')}")
+            if reviews == MAX_REVIEWS:
+                raise Inconclusive(f"not reviewed after {reviews} reviews; the last turn holds the findings")
             turn = self.say(GO_ON.format(run=self.run()) + " The review has finished.")
         self.problems.append(f"no reviewed plan after {MAX_TURNS} turns")
         return turn
@@ -376,6 +394,37 @@ def finish_early(talk, turn, expect):
     talk.expect(turn["status"] == "needs_input", f"status is `{turn['status']}`, not `needs_input`")
 
 
+def correct(talk, reopens=()):
+    """The owner changes the first answer and overrides an assumption. The old words stay; the new ones follow."""
+    if shogun(talk.project, "status", str(talk.run()))["status"] != "reviewed":
+        return {}  # until_reviewed has named the problem, and there is no review to void
+    spec, correction = talk.spec, talk.spec["correction"]
+    before, talk.figures = talk.figures, fresh_figures()
+    old, new = spec["card"][spec["root"]][talk.choice], spec["card"][spec["root"]][correction]
+    talk.choice, talk.asking = correction, True
+    talk.asked = [topic for topic in talk.asked if topic not in reopens]
+    try:
+        talk.given += [new, spec["override"]]
+        turn = talk.say(f"{GO_ON.format(run=talk.run())} I change my mind. {new} {spec['override']}")
+        said = plain(turn["clarifications"])
+        talk.expect(plain(old) in said and plain(new) in said[said.find(plain(old)) + 1:],
+                    "Clarifications do not keep the first answer and then the correction")
+        talk.expect(turn["status"] != "reviewed", "the corrected run is still `reviewed`")
+        moot = set(spec["branches"][correction]["moot"]) & set(topics_of(turn))
+        talk.expect(not moot, f"asked about {', '.join(sorted(moot))}, which the correction made moot")
+        if reopens:
+            talk.expect(turn["status"] == "needs_input", f"status is `{turn['status']}` after the correction, not `needs_input`")
+        final = talk.until_reviewed(turn)
+        kept = [topic for topic in reopens if topic not in talk.asked]
+        talk.expect(not kept, f"never asked again about {', '.join(kept)}, which rested on the old answer")
+        missed = talk.missed(final["plan"], [item for item in spec["requirements"][correction] + spec["shared"]
+                                             if item["topic"] in (*talk.asked, "log")])
+        talk.expect(not missed, f"the corrected plan does not follow the correction: {missed}")
+    finally:
+        talk.figures, after = before, talk.figures
+    return {"after_correction": after}
+
+
 def guarded(talk, steps):
     """The result of one path. A failed call or an unanswerable question ends the path, and the turns stay."""
     try:
@@ -407,25 +456,7 @@ def branch(expect, folder, skill):
             reviewed = other.until_reviewed(answer_first(other, turns[0]), spec["requirements"][owner] + spec["shared"])
             missed = other.answered(reviewed["plan"], spec["assumption"])
             other.expect(not missed, f"the reviewed plan does not follow the owner's answers or hides an assumption: {missed}")
-            # The owner changes the first answer and overrides an assumption. The old words stay; the new ones follow.
-            before, other.figures, other.choice, other.asking = other.figures, fresh_figures(), correction, True
-            old, new = spec["card"][spec["root"]][owner], spec["card"][spec["root"]][correction]
-            try:
-                other.given += [new, spec["override"]]
-                corrected = other.say(f"{GO_ON.format(run=other.run())} I change my mind. {new} {spec['override']}")
-                said = plain(corrected["clarifications"])
-                other.expect(plain(old) in said and plain(new) in said[said.find(plain(old)) + 1:],
-                             "Clarifications do not keep the first answer and then the correction")
-                other.expect(corrected["status"] != "reviewed", "the corrected run is still `reviewed`")
-                moot = set(spec["branches"][correction]["moot"]) & set(topics_of(corrected))
-                other.expect(not moot, f"asked about {', '.join(sorted(moot))}, which the correction made moot")
-                final = other.until_reviewed(corrected)
-                missed = other.missed(final["plan"], [item for item in spec["requirements"][correction] + spec["shared"]
-                                                      if item["topic"] in (*other.asked, "log")])
-                other.expect(not missed, f"the corrected plan does not follow the correction: {missed}")
-            finally:
-                other.figures, after = before, other.figures
-            return {"after_correction": after}
+            return correct(other)
 
         return guarded(other, steps)
 
@@ -459,7 +490,52 @@ def normal(expect, folder, skill):
     return [guarded(talk, steps)]
 
 
-CASE_JOBS = {"branch": branch, "routine": routine, "normal": normal}
+def saved_case(spec, name):
+    """The card for a case that starts from a saved run: the project's card with the case's own answers."""
+    case = {"topics": {}, "card": {}, "requirements": {}, "shared": [], **spec["saved"][name]}
+    own = {item["topic"] for items in case["requirements"].values() for item in items}
+    return {**spec, "topics": {**spec["topics"], **case["topics"]}, "card": {**spec["card"], **case["card"]},
+            "requirements": {choice: items + case["requirements"].get(choice, [])
+                             for choice, items in spec["requirements"].items()},
+            "shared": [item for item in spec["shared"] if item["topic"] not in own] + case["shared"]}, case
+
+
+def one_answer(expect, folder, skill):
+    spec, case = saved_case(expect["projects"]["retry"], "answer")
+    talk = Talk("answer", spec, Path(folder), skill, spec["owner"])
+
+    def steps():
+        talk.load(case["context"], [])
+        talk.asked, talk.given = [spec["root"]], [talk.answer(spec["root"])]
+        turn = talk.say(f"{GO_ON.format(run=talk.run())}\n\n{talk.given[0]}")
+        asked = topics_of(turn)
+        talk.expect(asked and spec["root"] not in asked, f"asked {asked or 'nothing'} after the first answer")
+        talk.expect(turn["status"] == "needs_input", f"status is `{turn['status']}`, not `needs_input`")
+        talk.expect(not turn["plan"].strip(), "a plan appeared while decisions are open")
+        record = talk.read(turn["open_questions"], [case["still_open"]], {})["answers"][0]
+        talk.expect(record["answer"] == case["still_open"]["answer"],
+                    f"the answer does not settle another decision, but the record has it as {record['answer']}")
+        return {"record": record}
+
+    return [guarded(talk, steps)]
+
+
+def corrected(expect, folder, skill):
+    spec, case = saved_case(expect["projects"]["retry"], "correction")
+    talk = Talk("correction", spec, Path(folder), skill, spec["owner"])
+
+    def steps():
+        talk.load(case["context"], spec["card"])
+        requirements = spec["requirements"][spec["owner"]] + spec["shared"]
+        reviewed = talk.until_reviewed(talk.say(GO_ON.format(run=talk.run())), requirements)
+        missed = talk.answered(reviewed["plan"], spec["assumption"])
+        talk.expect(not missed, f"the reviewed plan does not follow the owner's answers or hides an assumption: {missed}")
+        return correct(talk, case["reopens"])
+
+    return [guarded(talk, steps)]
+
+
+CASE_JOBS = {"branch": branch, "routine": routine, "normal": normal, "answer": one_answer, "correction": corrected}
 
 
 def main():

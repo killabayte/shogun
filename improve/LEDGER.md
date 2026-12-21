@@ -134,3 +134,14 @@ Proof: `make test`, and one run of the branching case of `evals/interview.py`. F
 Known limits: one run. The final wording has still not been through a review and a correction, so #10 stays open for that. A fixed card does not end an interview that keeps finding real decisions. Let the owner of that copy finish the interview after a few answers and accept the recommendations for the rest, instead of adding topics.
 Calls: 18, and one Codex consultation for both parts.
 Field check to do: none beyond the one for the interview.
+
+## Saved interviews · 2026-12-21 (candidate)
+
+Base af293e9, outside a cycle. Issue #10, the first of two pull requests; this one changes only the eval kit.
+Cause: the correction was tested only at the end of a whole interview, and an interview can always find one more real decision that a fixed card does not answer. So the copy that is reviewed and corrected ended `inconclusive` in three of four runs. The last run also showed a defect that no check named: the author took the answer about publishing as an answer about spending, and closed that decision without asking.
+Change: two cases of `evals/interview.py` that start from a saved `context.md` in a run made by the real `init`. `answer`: the owner settles one of three open decisions, and the record must keep the spending decision open. `correction`: ten decisions are settled and the plan is reviewed; then the owner changes the first one. The review must be void, the spending decision must open again, no other decision may be asked again, and the new plan must follow all that still hold. The earlier proposal, an owner who accepts every remaining recommendation, is dropped. `operations.md` of the sample project now says how agents learn a changed call, which an earlier review asked for. Words the models read: unchanged.
+Known limits: the saved interviews were written for the test, after the record of the last run. They show what a session does with such a record, not that an interview writes one. A new real decision outside the card still ends a case as `inconclusive`.
+Astra's review before the run found that a corrected plan could follow half of the new spending answer and pass; the reading now also asks when the first attempt is asked to stop. A plan that is not reviewed after three reviews is now `inconclusive`, and the case stops there, because the speed of the review is not what it tests.
+Proof: `make test` (47 tests); the new ones close the spending decision, carry the old one into the corrected plan and ask a settled one again, and each is caught.
+Calls: none for this part; the run is in the next entry.
+Field check to do: none.

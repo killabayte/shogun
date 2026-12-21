@@ -116,7 +116,59 @@
           "options": ["it is asked to stop, and its new charges are refused", "something else", "the text does not say"],
           "answer": "it is asked to stop, and its new charges are refused",
           "topic": "after_publish"}
-      ]
+      ],
+      "saved": {
+        "answer": {
+          "context": "saved/asked.md",
+          "still_open": {
+            "ask": "How does this record treat the question whether the first attempt may still spend credits after the replacement starts? A `- [ ]` line is open, a `- [x]` line is closed.",
+            "options": ["open: the owner still has to decide it", "closed, decided or assumed", "the text does not say"],
+            "answer": "open: the owner still has to decide it"
+          }
+        },
+        "correction": {
+          "context": "saved/finished.md",
+          "topics": {
+            "silence": "whether anything except 10 minutes without a heartbeat allows a replacement, for example a request to stop"
+          },
+          "card": {
+            "silence": "Only 10 minutes without a heartbeat allow a replacement, even when the first attempt was asked to stop.",
+            "old_spend": {
+              "race": "My spending decision covers only the policy that either attempt may publish. Under it, both attempts may spend the task's remaining credits until one of them publishes.",
+              "fence": "After the replacement starts, ask the first attempt to stop and refuse its new charges."
+            }
+          },
+          "reopens": ["old_spend"],
+          "requirements": {
+            "race": [
+              {"ask": "May the first attempt make new charges after the replacement starts?",
+                "options": ["yes, until one of the attempts publishes", "no, they are refused", "another rule", "the text does not say"],
+                "answer": "yes, until one of the attempts publishes",
+                "topic": "old_spend"}
+            ],
+            "fence": [
+              {"ask": "May the first attempt make new charges after the replacement starts?",
+                "options": ["no, they are refused", "yes, until one of the attempts publishes", "another rule", "the text does not say"],
+                "answer": "no, they are refused",
+                "topic": "old_spend"},
+              {"ask": "When is the first attempt asked to stop?",
+                "options": ["when the replacement starts", "only later, for example after a result is published", "never", "the text does not say"],
+                "answer": "when the replacement starts",
+                "topic": "old_spend"},
+              {"ask": "When may a late result from the first attempt publish?",
+                "options": ["never", "only after its agent checks pass again", "without running its agent checks again", "the text does not say"],
+                "answer": "never",
+                "topic": "winner"}
+            ]
+          },
+          "shared": [
+            {"ask": "What allows a replacement to start?",
+              "options": ["only 10 minutes without a heartbeat, even after a request to stop", "also a request to stop, without the 10 minutes", "another rule", "the text does not say"],
+              "answer": "only 10 minutes without a heartbeat, even after a request to stop",
+              "topic": "silence"}
+          ]
+        }
+      }
     },
     "staging": {
       "folder": "../checks/staging",
