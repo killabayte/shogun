@@ -39,7 +39,7 @@ def reading(case, **changes):
 
 # Stand-ins for both command-line tools. Neither looks at the expected answers.
 CLAUDE = '''#!/usr/bin/env python3
-import json, os, re, sys
+import fcntl, json, os, re, sys
 from pathlib import Path
 base = Path(os.environ["CHECK_FIXTURE"])
 data = json.loads((base / "fixture.json").read_text())
@@ -48,7 +48,8 @@ schema = argv[argv.index("--json-schema") + 1] if "--json-schema" in argv else "
 case = next((name for name, file in [("usage", "usage.py"), ("staging", "settings.py"), ("import", "importer.py")]
              if Path(file).exists()), None)
 kind = "session" if not schema else "reading" if '"texts"' in schema else "draft"
-with (base / "calls").open("a") as log:
+with (base / "calls").open("a") as log:  # parallel checks write here at once
+    fcntl.flock(log, fcntl.LOCK_EX)
     print(json.dumps({"kind": kind, "argv": argv, "prompt": prompt, "safe": os.environ.get("CLAUDE_CODE_SAFE_MODE"),
                       "files": sorted(str(p) for p in Path(".").rglob("*") if p.is_file())}), file=log)
 if kind == "session":
@@ -70,12 +71,13 @@ else:
     print("no JSON")
 '''
 CODEX = '''#!/usr/bin/env python3
-import json, os, sys
+import fcntl, json, os, sys
 from pathlib import Path
 base = Path(os.environ["CHECK_FIXTURE"])
 prompt = sys.stdin.read()
 title = json.loads(prompt.rsplit("\\n", 1)[-1])["current"]["documents"]["plan.md"].splitlines()[0]
 with (base / "calls").open("a") as log:
+    fcntl.flock(log, fcntl.LOCK_EX)
     print(json.dumps({"kind": "review", "prompt": prompt,
                       "files": sorted(str(p) for p in Path(".").rglob("*") if p.is_file())}), file=log)
 findings = json.loads((base / "fixture.json").read_text())["findings"].get(title, [])
