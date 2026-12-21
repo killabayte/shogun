@@ -186,6 +186,8 @@ class ShogunTest(unittest.TestCase):
         check(None, 1)
         (self.run / "plan.md").write_text("# v3")
         check(None, 2)
+        note("Open questions", "- [x] How many retries? Decision: one.")
+        check(None, 2)
         note("Author's responses to findings", "loop: bounded by the retry counter.")
         check(["loop"], 3)
         self.assertEqual(self.cli("status", self.run)["stuck"], ["loop"])
@@ -452,6 +454,98 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual(self.cli("draft", self.run)["author_message"], "saved")
         self.assertFalse((self.root / "calls").exists())
         self.assertEqual((self.run / "plan.md").read_text(), "Recovered")
+
+    def ask(self, *lines, heading="Open questions"):
+        """Put lines under a heading of the seeded context.md; return the number of the first one."""
+        context = self.run / "context.md"
+        text = context.read_text()
+        start = text.index(f"## {heading}\n") + len(f"## {heading}\n")
+        context.write_text(text[:start] + "".join(line + "\n" for line in lines) + text[start:])
+        return text[:start].count("\n") + 1
+
+    def requests(self, command="status", stdin=None):
+        result = self.cli(command, self.run, stdin=stdin)
+        return result["status"], result["requests"]
+
+    def test_an_open_question_holds_the_plan(self):
+        seed = (self.run / "context.md").read_text()
+        line = self.ask("Interview: in progress", "- [ ] May a customer cancel after shipping?",
+                        "  Recommended: no. Acceptance: the cancel is refused.", "- [x] Settled", "- Assumption: log it.",
+                        "> - [ ] a quoted line")
+        held = (["The owner decides: May a customer cancel after shipping? Recommended: no. Acceptance: the cancel is "
+                 f"refused. Answer in a Shogun session for this run (context.md line {line + 1})."])
+        for command in ("status", "review", "draft"):
+            self.assertEqual(self.requests(command), ("needs_input", held))
+        (self.run / "plan.md").write_text("A plan")
+        self.assertEqual(self.requests("review"), ("needs_input", held))
+        self.assertFalse((self.root / "calls").exists())
+        self.reply("codex", feedback="The policy allows it", requests=[])
+        self.assertEqual(self.cli("consult", self.run, stdin="What does the policy say?")["status"], "researched")
+        for marker in ("-  [ ]", "*\t[\t]", "+ []"):
+            (self.run / "context.md").write_text(seed)
+            self.ask(f"{marker} Who pays?")
+            self.assertIn("Who pays?", self.requests()[1][0])
+        (self.run / "context.md").write_text(seed)
+        line = self.ask("- [ ]")
+        self.assertEqual(self.requests(), ("needs_input", [f"Repair context.md line {line}: an open question without text."]))
+        (self.run / "context.md").write_text(seed)
+        self.ask("Interview: in progress", "- [x] Who pays? Decision: the customer.")
+        self.assertIn("Continue the requirements interview", self.requests()[1][0])
+        (self.run / "context.md").write_text(seed)
+        self.ask("Interview: finished", "- [x] Who pays? Decision: the customer.")
+        self.ask("- [ ] An item in another section", heading="Background")
+        self.assertEqual(self.requests(), ("draft", []))
+
+    def test_a_planner_request_waits_for_the_answer(self):
+        self.reply("claude", plan="", message="Need a decision", requests=["Which client must keep working?"])
+        self.assertEqual(self.requests("draft"), ("needs_input", ["Which client must keep working?"]))
+        line = self.ask("- [ ] Which client must keep working?")
+        both = ["Which client must keep working?",
+                f"The owner decides: Which client must keep working? Answer in a Shogun session for this run (context.md line {line})."]
+        self.assertEqual(self.requests("draft"), ("needs_input", both))
+        self.assertEqual(len(self.calls()), 1)
+        context = self.run / "context.md"
+        context.write_text(context.read_text().replace("- [ ] Which", "- [x] Which")
+                           .replace("## Author's", "> The old Android client.\n\n## Author's"))
+        self.reply("claude", plan="# Keep the old client", message="Drafted", requests=[])
+        self.assertEqual(self.requests("draft"), ("draft", []))
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_a_review_from_before_the_rule_stands_and_nothing_new_starts(self):
+        sys.path.insert(0, str(SKILL))
+        self.addCleanup(sys.path.remove, str(SKILL))
+        import shogun
+        (self.run / "plan.md").write_text("Draft")
+        self.ask("- [ ] An old question")
+        digest = shogun.packet(self.run)[1]
+        review = {"digest": digest, "author_message": "", "open": [], "id": "r1"}
+        (self.run / "state.json").write_text(json.dumps({"review": review}))
+        self.assertEqual(self.requests(), ("reviewed", []))
+        self.assertEqual(self.requests("review"), ("reviewed", []))
+        status, requests = self.requests("draft")
+        self.assertEqual(status, "needs_input")
+        self.assertIn("An old question", requests[0])
+        self.assertFalse((self.root / "calls").exists())
+        self.assertEqual(self.state()["review"]["id"], "r1")
+        major = {"id": "F1", "level": "major", "detail": "Old clients break"}
+        (self.run / "state.json").write_text(json.dumps({"review": {**review, "open": [major]}}))
+        self.assertEqual(self.requests()[0], "needs_input")
+
+    def test_a_pending_draft_waits_while_a_question_is_open(self):
+        sys.path.insert(0, str(SKILL))
+        self.addCleanup(sys.path.remove, str(SKILL))
+        import shogun
+        data, before = shogun.packet(self.run)
+        data["documents"]["plan.md"] = "Recovered"
+        after = shogun.fingerprint(data)
+        pending = {"before": before, "after": after, "plan": "Recovered",
+                   "author": {"digest": after, "review_id": None, "message": "saved", "requests": []}}
+        (self.run / "state.json").write_text(json.dumps({"pending_draft": pending}))
+        self.ask("- [ ] A question asked after the draft started")
+        self.assertEqual(self.requests()[0], "needs_input")
+        self.assertNotIn("pending_draft", self.state())
+        self.assertEqual((self.run / "plan.md").read_text(), "")
+        self.assertFalse((self.root / "calls").exists())
 
     def test_install_idempotence_and_conflict(self):
         skills = self.root / "skills"

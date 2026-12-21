@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -342,6 +343,38 @@ def section(context, prefix):
         if inside:
             kept.append(line)
     return "".join(kept)
+
+
+OPEN_ITEM = re.compile(r"[-*+][ \t]*\[[ \t]*\]")
+
+
+def held(context):
+    """What keeps the plan pending: each unchecked item under `## Open questions`, and an interview in progress.
+
+    An item is an unindented `- [ ] text` line and the indented lines right below it. Checked items, quoted
+    lines and other sections do not count. Each request can be shown to a caller that has no conversation.
+    """
+    requests, inside, item, interview = [], False, None, False
+    for number, line in enumerate(context.splitlines(), 1):
+        if line.startswith("## "):
+            inside, item = line.rstrip() == "## Open questions", None
+            continue
+        found = OPEN_ITEM.match(line) if inside else None
+        if found:
+            item = [number, line[found.end():].strip()]
+            requests.append(item)
+        elif item and line[:1] in (" ", "\t") and line.strip():
+            item[1] = f"{item[1]} {line.strip()}".strip()
+        else:
+            item = None
+            interview = interview or (inside and line.strip() == "Interview: in progress")
+    texts = [f"The owner decides: {text} Answer in a Shogun session for this run (context.md line {number})."
+             if text else f"Repair context.md line {number}: an open question without text."
+             for number, text in requests]
+    if interview and not texts:
+        texts.append("Continue the requirements interview in a Shogun session for this run, or finish it "
+                     "(context.md says `Interview: in progress`).")
+    return texts
 
 
 def requirements(documents):
@@ -719,23 +752,25 @@ def consult_view(run, state, digest):
     return {**consult, "current": None if digest is None else consult["input_digest"] == digest}
 
 
-def status(run, digest, state):
+def status(run, digest, state, holds=()):
     review = state.get("review", {})
     author = state.get("author", {})
     findings = review.get("open", [])
+    current = current_review(digest, review, author)
     if author.get("requests"):
         phase = "needs_input"
-    elif not current_review(digest, review, author):
-        phase = "draft"
-    elif any(f["level"] == "access" for f in findings):
+    elif current and not any(f["level"] in BLOCKING for f in findings):
+        phase = "reviewed"  # also with an open item from before this rule: its review stands
+    elif holds or (current and any(f["level"] == "access" for f in findings)):
         phase = "needs_input"
-    elif any(f["level"] in BLOCKING for f in findings):
-        phase = "revise"
+    elif not current:
+        phase = "draft"
     else:
-        phase = "reviewed"
+        phase = "revise"
     requests = list(author.get("requests", []))
     if phase == "needs_input":
         requests.extend(item["detail"] for item in findings if item["level"] == "access")
+        requests.extend(holds)
     result = {"status": phase, "plan": str(run / "plan.md"), "findings": findings,
               "feedback": review.get("feedback", ""), "requests": requests,
               "author_message": author.get("message", "")}
@@ -815,20 +850,32 @@ def operate(args):
             if consult:
                 result["consult"] = consult
             return result
-        if "pending_draft" in state:
+        holds = held(data["documents"]["context.md"])
+        if "pending_draft" in state and holds:
+            # Nothing new is installed while the plan waits for the owner; the archive keeps the answer.
+            pending = state.pop("pending_draft")
+            if digest == pending["after"]:
+                state["author"] = pending["author"]
+            save(run / "state.json", encode(state))
+        elif "pending_draft" in state:
             finish_draft(run, state, digest)
             data, digest = packet(run)
         previous = state.get("review", {})
         author = state.get("author", {})
         if args.command in {"source", "status"}:
-            return status(run, digest, state)
+            return status(run, digest, state, holds)
         if args.command == "review":
-            if author.get("requests"):
-                return status(run, digest, state)
+            if author.get("requests") or holds:
+                return status(run, digest, state, holds)
             if not data["documents"]["plan.md"].strip():
                 raise ValueError("write a draft to plan.md before review")
             if current_review(digest, previous, author):
                 return status(run, digest, state)
+        if args.command == "draft" and holds:
+            result = status(run, digest, state, holds)
+            if result["status"] != "needs_input":  # a review from before this rule stands, but nothing new starts
+                result.update(status="needs_input", requests=result["requests"] + holds)
+            return result
         if (args.command == "draft" and author.get("digest") == digest and author.get("review_id") == previous.get("id")
                 and (not memory or author.get("memory") == fingerprint(memory))):
             return status(run, digest, state)

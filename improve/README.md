@@ -18,7 +18,7 @@ The folder holds:
 - **Work in a worktree.** `~/.claude/skills/shogun` is usually a link to this clone, so a branch checked out here changes the skill in every project at once. Run `git worktree add ../shogun-cycle-N -b improve/cycle-N-<name>` and make every tracked change there, the ledger entry and the `IDEAS.md` update included. In this clone, write only to ignored folders: `improve/private/`, `.shogun/` and `evals/results/`.
 - **Private stays private.** Runs belong to other projects and can hold private tasks, plans and sources. Copy nothing from a run or from `improve/private/` into anything that Git or GitHub publishes: a tracked file, a commit message, a branch name, or the title, text and comments of a pull request. Write causes in your own words and give counts. Use invented names and data for reproductions and sample tasks.
 - **The core test is fixed.** Do not change the `Core test` section of `plan-standard.md`, or the rule that a finding is critical or major only when it breaks the intended use. The owner changes these outside a cycle.
-- **The skill does not grow.** The models read the words in `SKILL.md`, `plan-standard.md` and the `*_INSTRUCTIONS` strings in `shogun.py`: 2,312 words at commit d0cbbb5. A change that adds words removes as many, unless the owner allows more. Count them with the command in step 1.
+- **The skill does not grow.** The models read the words in `SKILL.md`, `plan-standard.md` and the `*_INSTRUCTIONS` strings in `shogun.py` on every run, and those in `interview.md` when the user asks for an interview: 2,312 words at commit d0cbbb5. A change that adds words removes as many, unless the owner allows more. Count both figures with the command in step 1; the rule applies to their sum.
 - **At most 30 external model calls.** Count every `claude -p` and Codex call, including failed attempts and retries. At 30, stop and record the cycle as `inconclusive`.
 - **If a step needs a tool that does not exist, stop and tell the owner.** Building the tool is a cycle of its own.
 
@@ -37,7 +37,7 @@ Reconcile earlier cycles. A cycle's branch starts with `improve/cycle-`, and the
 This cycle's number is one more than the highest cycle number in the ledger and in those branches. Remove the worktrees of merged and closed cycles. Do not propose an idea marked `rejected` unless its reopen condition is now true. Check that `make test` passes. Record the word count:
 
 ```sh
-python3 -c "import re,pathlib as p;d=p.Path('.claude/skills/shogun');t=(d/'SKILL.md').read_text()+(d/'plan-standard.md').read_text()+''.join(re.findall(r'_INSTRUCTIONS = \"\"\"(.*?)\"\"\"',(d/'shogun.py').read_text(),re.S));print(len(t.split()))"
+python3 -c "import re,pathlib as p;d=p.Path('.claude/skills/shogun');t=(d/'SKILL.md').read_text()+(d/'plan-standard.md').read_text()+''.join(re.findall(r'_INSTRUCTIONS = \"\"\"(.*?)\"\"\"',(d/'shogun.py').read_text(),re.S));i=(d/'interview.md').read_text() if (d/'interview.md').exists() else '';print(len(t.split()),'on every run,',len(i.split()),'in interview.md')"
 ```
 
 ### 2. Collect

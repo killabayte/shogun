@@ -89,3 +89,27 @@ Known limits: one branching task and one routine one. The reader can place a sen
 Proof: `make test` (39 tests; the 9 new ones use fake providers). A lock in `tests/test_check.py` stops parallel fakes from mixing lines in their log, which failed about one run in four before.
 Calls: 37 for calibration and about 32 for the baseline, plus 7 Codex consultations for both pull requests.
 Field check to do: none.
+
+## Requirements interview · 2026-12-21 (candidate)
+
+Base: the interview checks above, outside a cycle. Issue #10, the second of two pull requests; I13.
+Cause: before the first draft the skill asks at most three questions at once and settles the rest as assumptions. An open question held nothing: the run stayed `draft`, and a review could pass it.
+Change: `interview.md`, which the author reads only when the user asks for an interview, continues one or corrects its decisions. In `shogun.py`, an unchecked `- [ ]` item under Open questions, or `Interview: in progress`, makes `status`, `draft` and `review` return `needs_input` with the question. A plan reviewed before this rule keeps its review. Words the models read: 2,371 -> 2,432 on every run, plus 389 in `interview.md` when it is used. The owner allowed this growth.
+Prediction: with an interview, the first question is one saved decision that holds the plan; two answers lead to two different next questions; an early finish keeps an open decision pending; a correction needs a new review; a fully specified request gets no question.
+Proof: `make test` (43 tests). The four new helper tests fail on the base. The family suites of Kurama, Niten and Shinobi pass. `evals/interview.py`:
+
+| Path | Base | Candidate |
+| --- | --- | --- |
+| First question | Not saved, status `draft` | One saved decision, `needs_input` |
+| Two answers | No further question in either copy | Two different questions (second and third run) |
+| Early finish | No open item, status `draft` | Open decision listed and pending (second and third run) |
+| Review, then correction | Followed, with a new review | Followed, with a new review (first run) |
+| Fully specified change | No question; the review asked for the interview | No question, `reviewed` at the first review |
+| Ordinary flow | `inconclusive` after 2 questions | `inconclusive` after 2 questions |
+
+Three runs of the candidate. In the first one it stopped after one question and settled the number of retries and the meaning of a valid result as assumptions. One sentence in `interview.md` now has the author reconsider each assumption before finishing; the second and third run used that wording and only the branching case.
+In the third run the copy that keeps both attempts asked about valid results, the other attempt after a publish and the number of retries, one per session, and repeated nothing that was settled. Then it asked about tasks that were open before the change. The card repeated an answer that did not fit. The author refused it twice; the third time it checked the item, wrote the plan and asked the owner to confirm. The review then asked for deployment details, so the copy ended `inconclusive`. The review with a correction is therefore proven only with the wording before the added sentence.
+Figures for the reviewed copy, base against the first run: 1 and 1 question, 3 and 4 of 8 requirements missed by the first plan, 1 and 2 revisions, 2 and 3 reviews; after the correction, 2 and 1 reviews. Third run: 5 decisions in 8 question turns, 5 of the same 8 requirements missed (5 of 10 on the fuller card), 1 review. That plan followed each answer the owner gave; the missed ones were never asked. So the interview is not shown to lower missed requirements or revisions. The fully specified change: 0 questions, 0 missed, 0 revisions, 1 review.
+Known limits: one branching task, no repeated trials. An item can be checked while the author still asks the owner to confirm it; #10 stays open for that and for a review with a correction on the final wording. The ordinary flow was not shown to ask all its questions in one message. The check of the early finish changed after the second run; the third run passed the new one.
+Calls: about 30 + 8 + 24, plus the consultations above.
+Field check to do: in the next five interviews, count the questions, the answers that changed a later question and the assumptions the user overrode.

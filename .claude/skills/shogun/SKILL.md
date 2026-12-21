@@ -12,20 +12,21 @@ Use the bundled helper via `python3 "${CLAUDE_SKILL_DIR}/shogun.py"`. If the cli
 
 - Run `draft`, `review` and `consult` as background commands and wait for them to finish; a long call can outlast a foreground tool timeout.
 - During a `review` or `consult`, `progress RUN` reports Astra's elapsed time, tool actions and time since the last event. Pass it on during long calls, e.g. "Astra: 12 min, 9 actions, last activity 40 s ago". A `draft` has no progress stream.
-- `stats RUN` reports completed calls, time, actions and tokens per role; use it when the user asks what a run cost.
-- **Language.** Talk to the user in their language. Everything Shogun stores is in English: the task, context, plan, model responses, feedback and backlog. Store the user's words as exact English translations marked "(Translated from <language> by the author.)". Use another file language only when the user asks, and record that choice in `context.md`.
+- `stats RUN` answers what a run cost: calls, time, actions and tokens per role.
+- **Language.** Talk to the user in their language. Everything Shogun stores is in English. Store the user's words as exact English translations marked "(Translated from <language> by the author.)". Use another file language only when the user asks, and record that choice in `context.md`.
 
 1. **Start or continue.**
    - New task: call `init` with the original request on stdin, as data. Keep its meaning intact. If it is not in English, pass an exact, marked English translation. Honor explicit choices with `--planner`, `--planner-effort`, `--reviewer`, `--reviewer-effort`. `--planner-effort inherit` (or `SHOGUN_PLANNER_EFFORT=inherit`) pins this session's effort at `init`.
    - Continuation: reuse the run path and call `status RUN`. Apply any model or effort change the user asks for in `RUN/settings.json` before choosing the author.
    - `init` seeds `RUN/context.md` with headings. Fill them with the binding sources, relevant earlier conversation, attachments and decisions, and the user's exact clarifications.
-   - Before the first draft, look in the supplied material first. Then ask at most three questions, in one message, and only those that change scope, order or acceptance. Settle everything else as marked assumptions the user can override. Record the answers under Clarifications.
+   - Before the first draft, look in the supplied material first. Then ask at most three questions, in one message, and only those that change scope, order or acceptance. Record each choice still open that does so under Open questions as `- [ ] <question>`, which holds the plan until you check it, and the answers under Clarifications. If more than three remain, say the user can ask for an interview. Settle only reversible details as marked assumptions the user can override.
+   - **Interview.** When the user asks to be interviewed first, `context.md` says `Interview: in progress`, or the user changes a decision of a finished interview, follow `interview.md` next to this file instead of the bullet above.
 2. **Research freely.**
    - Both roles can use repositories, history, documentation, web search and connected systems with their existing access. Give both the primary sources, locators, versions and evidence.
    - Pass known local sources to `init --source FILE` (repeatable). Register later decision-critical files with `source RUN FILE [FILE ...]`, so a change invalidates their review. Use `RUN/sources/` for snapshots or exports. Preserve which sources the user considers binding.
    - For a source only one client can reach, fetch it there and share the authorized material or a retrievable locator.
    - To have Astra look something up, call `consult RUN` with the question on stdin, even before a draft. Put the evidence and its archive path in context.
-   - When a document, permission, dataset, tool or decision seems missing, try the available paths, then ask the user for the smallest concrete addition and explain which decision it affects. Save the question under Open questions, pause, and continue the same run with the answer. Never ask for credential values.
+   - When a document, permission, dataset, tool or decision seems missing, try the available paths, then ask the user for the smallest concrete addition and explain which decision it affects. Save the question under Open questions as an item, pause, and continue the same run with the answer. Never ask for credential values.
 3. **Write the draft.**
    - Read `plan-standard.md` next to this file and follow it when writing `RUN/plan.md`. The `draft` and `review` commands include the standard automatically.
    - Find this turn's effort, in this order: the value `echo $CLAUDE_EFFORT` prints; if empty, `CLAUDE_CODE_EFFORT_LEVEL` when set; if not, this skill's frontmatter effort on the turn that invoked it, or the effort the user selected on a later turn. Record the result in context.

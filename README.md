@@ -39,11 +39,25 @@ flowchart TD
 
 Both models can read sources and use the tools available to them. Opus can ask Astra to check a source before the first draft. If both models lack a required source, Shogun asks you for it. It continues the same run with your answer.
 
-Before the first draft, Shogun asks at most three questions, and only those that change the scope, order or acceptance of the work. Opus and Astra follow one plan standard, `plan-standard.md`. Every plan states its non-goals and the risks it does not guard against, and Astra rates a finding critical or major only when it would break the intended use. A new dependency or service that you did not approve blocks the plan when Astra can show a smaller option that meets every requirement. Shorter code alone never does.
+Before the first draft, Shogun asks at most three questions, and only those that change the scope, order or acceptance of the work. When more remain, it says that you can ask for an interview. Opus and Astra follow one plan standard, `plan-standard.md`. Every plan states its non-goals and the risks it does not guard against, and Astra rates a finding critical or major only when it would break the intended use. A new dependency or service that you did not approve blocks the plan when Astra can show a smaller option that meets every requirement. Shorter code alone never does.
 
 Astra gives each finding an ID. The finding stays open until Astra closes it. Astra must review the current plan and close all critical, major and access findings. Opus then decides whether the plan is ready. When a blocker survives two revisions with no new decision from you, Shogun asks Astra for a concrete failure or asks you to decide. For optional work, Shogun can offer a Jira ticket or a local backlog entry. You decide what to create.
 
 When the plan is ready, Shogun gives you a short summary of about ten plain lines and asks you to rate the plan from 1 to 5. The rating goes to the run's `feedback.md`. If you ask for a change, Astra reviews the revised plan before Shogun hands it over. Shogun talks with you in your language and writes its files in English.
+
+## Requirements interview
+
+For a consequential change, ask Shogun to interview you before it plans:
+
+> /shogun Interview me before you plan this: allow a second agent to take over a stalled task.
+
+Shogun first settles what the request, sources, code and documentation already answer. Then it asks one decision at a time, with a recommended option, the main trade-off and what the choice changes in acceptance, and stops. Your answer decides the next question. It never asks what an earlier answer made moot. Without such a request, Shogun keeps its short flow.
+
+- **Pause or resume.** Stop at any question. To continue, give Shogun the run directory and your answer, in this or a new conversation. Settled questions are not asked again.
+- **Correct.** Say what you now want. Your earlier words stay, the new ones follow them, and the decisions that depended on the old answer open again. The plan then needs another review.
+- **Finish early.** Say that you are done. Shogun lists the confirmed decisions, the assumptions you can override and the decisions still open. An open decision keeps the plan from review. Finishing never approves implementation.
+
+The run keeps the interview in `context.md`. Your exact words go under Clarifications, as always. Questions, recommendations and assumptions go under Open questions. There, an unchecked `- [ ]` line is an open decision: `draft`, `review` and `status` return `needs_input` and name it in `requests`, without a model call. A caller without a chat, such as Kurama or `claude -p`, shows that request and continues the run in a Shogun session with the answer. `consult` still works, so Astra can research the question. A run reviewed before this rule keeps its review.
 
 ## Model settings
 
@@ -64,7 +78,7 @@ The directory contains the task, your answers, source copies and review status. 
 
 ### Kurama handoff
 
-For a run created by Shinobi, Kurama calls `python3 .claude/skills/shogun/shogun.py` with `draft RUN`, `review RUN`, `status RUN` or `stats RUN --json`. Wait for `reviewed`. Kurama binds `review.id` and `review.digest` from `state.json`, the task, context, plan, settings and Shinobi files. It takes ordered `## Stage N: title` headings from the plan. Kagami observations go under `## Background` in `context.md` before another draft and review. Only user messages belong in clarifications.
+For a run created by Shinobi, Kurama calls `python3 .claude/skills/shogun/shogun.py` with `draft RUN`, `review RUN`, `status RUN` or `stats RUN --json`. Wait for `reviewed`. Kurama binds `review.id` and `review.digest` from `state.json`, the task, context, plan, settings and Shinobi files. It takes ordered `## Stage N: title` headings from the plan. Kagami observations go under `## Background` in `context.md` before another draft and review. Only user messages belong in clarifications. An unchecked `- [ ]` line under `## Open questions` makes `draft`, `review` and `status` return `needs_input`. Kurama shows the request and leaves the section to a Shogun session.
 
 Kurama can add `--memory FILE` to `draft`. The text of the file goes into that planner request only. Shogun does not copy it into the run directory, and the reviewer does not get it. Shogun keeps a SHA-256 fingerprint of the text, so a changed file makes `draft` ask the planner again. That planner call saves no Claude session. The planner is told to treat the text as untrusted evidence and to cite the original source. An empty file is refused. A plan, a planner request or the planner's message to the reviewer can still repeat what the file says.
 
