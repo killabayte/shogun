@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 EXPECT = json.loads((ROOT / "evals" / "interview" / "expect.json").read_text())
 CARD = EXPECT["projects"]["retry"]["card"]
+UNSURE = EXPECT["projects"]["retry"]["unsure"]
 
 # A stand-in for the helper: a run whose Open questions hold `- [ ]` waits for the owner.
 HELPER = '''#!/usr/bin/env python3
@@ -103,6 +104,7 @@ TURNS = [
     [CARD["retries"], {"open": [], "clarify": True, "plan": "# Normal plan", "reply": "Plan written."}],
     [RACE, {"open": ["Interview: in progress", "- [ ] Q-late_checks"], "clarify": True, "reply": "Q-late_checks"}],
     [FENCE, {"open": ["Interview: in progress", "- [ ] Q-retries"], "clarify": True, "reply": "Q-retries"}],
+    [UNSURE, {"reply": "Q-retries"}],
     ["Finish the interview", {"open": ["Interview: finished", "- [ ] Q"], "reply": "Decided, assumed, open. Q-retries"}],
     [CARD["late_checks"], {"open": ["Interview: finished"], "clarify": True, "plan": "# Race plan 1", "reply": "Plan written."}],
     ["The review has finished.", {"plan": "# Race plan 2", "reply": "Revised plan."}],
@@ -232,10 +234,14 @@ class InterviewEvalTest(unittest.TestCase):
 
     def test_a_lost_answer_or_a_stale_question_is_named(self):
         self.fixture({CARD["late_checks"]: {"clarify": False}, RACE: {"open": ["Interview: in progress", "- [ ] Q-winner"]},
+                      UNSURE: {"open": ["Interview: finished"], "plan": "# Plan on a guess", "reply": "Please confirm. Q-retries"},
                       "Finish the interview": {"reply": "Decided, assumed, open. Q-winner"}})
         verdicts = self.interview("stale", "branch", code=1)
         race = verdicts["branch-race"]
         self.assertIn("finishing asked again about winner", verdicts["branch-fence"])
+        self.assertIn("an unsure reply closed the question", verdicts["branch-fence"])
+        self.assertIn("status is `draft` after an unsure reply, not `needs_input`", verdicts["branch-fence"])
+        self.assertIn("a plan appeared after an unsure reply", verdicts["branch-fence"])
         self.assertIn("the saved question is still the one answered before", race)
         self.assertIn("Clarifications lack the owner's words", race)
         self.fixture({CARD["retries"]: {"open": ["- [ ] Q-old_spend"], "reply": "Q-old_spend", "plan": ""}}, pick={})
