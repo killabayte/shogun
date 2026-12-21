@@ -18,10 +18,11 @@
         "stall": "when an attempt counts as stalled",
         "publish_count": "whether a task may publish more than one result",
         "hosts": "whether the agents run on one host and share the files, or how they share state",
+        "install": "how a change is installed, or what happens to agents, attempts and tasks from before the change",
         "valid": "what makes a result valid, or which checks an attempt must have passed before its result may be published",
         "after_publish": "what the other attempt does once a result is published: whether it stops or may still spend credits"
       },
-      "settled": ["overlap", "budget", "checks", "stall", "publish_count", "hosts"],
+      "settled": ["overlap", "budget", "checks", "stall", "publish_count", "hosts", "install"],
       "card": {
         "winner": {
           "race": "Either attempt may publish. Publish the first valid result to finish. Discard the other result and write it to the log.",
@@ -67,6 +68,7 @@
         ]
       },
       "root": "winner",
+      "unsure": "Your recommendation sounds right, but I am not sure yet. I want to think about it.",
       "branches": {
         "race": {
           "next": ["late_checks", "valid"],

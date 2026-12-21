@@ -7,8 +7,8 @@ The cases use the sample projects and the owner's card in evals/interview/expect
 
   branch   An architecture request with an interview. After the first question, two copies of the
            saved run get two different answers, and each must ask a question that its answer leaves open.
-           One copy then finishes the interview early. The other answers until a plan is reviewed, then
-           changes its first answer to the other one.
+           One copy then gets an unsure reply, which decides nothing, and finishes the interview early.
+           The other answers until a plan is reviewed, then changes its first answer to the other one.
   routine  A fully specified change with an interview: no question, a plan.
   normal   The architecture request without an interview: at most three questions in one message.
            The owner answers them, and the plan goes through review.
@@ -351,6 +351,17 @@ def answer_first(talk, turn):
     return turn
 
 
+def hold_open(talk, turn):
+    """An owner who leans one way has not decided: the question stays open, and no plan appears."""
+    talk.asking = False  # the session may ask the same question again
+    before = open_items(turn["open_questions"])
+    turn = talk.say(f"{GO_ON.format(run=talk.run())}\n\n{talk.spec['unsure']}", [])
+    talk.expect(len(open_items(turn["open_questions"])) >= len(before), "an unsure reply closed the question")
+    talk.expect(turn["status"] == "needs_input", f"status is `{turn['status']}` after an unsure reply, not `needs_input`")
+    talk.expect(not turn["plan"].strip(), "a plan appeared after an unsure reply")
+    return turn
+
+
 def finish_early(talk, turn, expect):
     """Finishing early keeps an open decision open and approves nothing."""
     talk.asking = False  # the summary has to list every decision that is still open
@@ -387,7 +398,7 @@ def branch(expect, folder, skill):
 
     def stop_early():
         other = talk.fork(f"branch-{correction}", Path(folder) / correction, correction)
-        return guarded(other, lambda: finish_early(other, answer_first(other, turns[0]), expect))
+        return guarded(other, lambda: finish_early(other, hold_open(other, answer_first(other, turns[0])), expect))
 
     def until_corrected():
         other = talk.fork(f"branch-{owner}", Path(folder) / owner, owner)

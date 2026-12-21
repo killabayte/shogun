@@ -113,3 +113,13 @@ Figures for the reviewed copy, base against the first run: 1 and 1 question, 3 a
 Known limits: one branching task, no repeated trials. An item can be checked while the author still asks the owner to confirm it; #10 stays open for that and for a review with a correction on the final wording. The ordinary flow was not shown to ask all its questions in one message. The check of the early finish changed after the second run; the third run passed the new one.
 Calls: about 30 + 8 + 24, plus the consultations above.
 Field check to do: in the next five interviews, count the questions, the answers that changed a later question and the assumptions the user overrode.
+
+## Unsure owner check · 2026-12-21 (candidate)
+
+Base 549652a, outside a cycle. Issue #10, a follow-up in two pull requests; this one changes only the eval kit.
+Cause: in the last run the author closed a question that the owner had not settled, and no check aimed at that. The same run stopped on tasks from before the change and on a deployment target, which the sample project did not settle.
+Change: in `evals/interview.py`, the copy that finishes early first gets a reply that leans one way but decides nothing. The question must stay open, the status `needs_input`, and no plan may appear. `operations.md` of the sample project now says how a change is installed. Words the models read: unchanged.
+Known limits: the check counts open items, so it misses an author who closes the question and opens another one. The saved turns show the items.
+Proof: `make test` (43 tests); one of them closes the question on the unsure reply and is caught.
+Calls: none for this part; the run is in the next entry.
+Field check to do: none.
