@@ -108,4 +108,4 @@ Name the public commands, review fields and editable Background section together
 - **Evidence.** `evals/interview.py` against the skill at 9cda032: an interview request saved no question, and the run stayed `draft`.
 - **Change.** `interview.md`, read only on request, and a gate in `shogun.py` for unchecked items under Open questions.
 - **Check.** Different answers lead to different next questions, an open decision keeps the plan at `needs_input`, and a fully specified request gets no question.
-- **Still open.** Show a review and a correction with the final wording. In three runs the interview kept finding decisions that the card does not answer. Let the scripted owner end it by accepting the recommendations for what is left.
+- **Still open.** Show a review and a correction with the final wording. In three runs the interview kept finding decisions that the card does not answer, so the case `correction` starts from a saved interview instead. An owner who accepts every remaining recommendation would skip the confirmation that the interview exists for.
