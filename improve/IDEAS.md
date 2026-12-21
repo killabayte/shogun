@@ -101,3 +101,11 @@ Name the public commands, review fields and editable Background section together
 - **Change.** One rule in `REVIEW_INSTRUCTIONS`: an unapproved dependency or service is scope expansion when the reviewer shows a smaller option that meets every requirement and names the burden it avoids. Shorter code alone is low at most. `plan-standard.md` stays as it is.
 - **Check.** The flawed plan gets `revise` in each of three runs, and the two sound plans stay `reviewed`.
 - **Tried and left out.** The same idea as a rule for the author in `plan-standard.md`, in two versions. Both kept all six plans right, as they were before, and both lost the blind comparison on the workshop task. The first one also removed the example of a small plan, and the plan for the code task grew by 40 percent. Keep that example. Both versions met the same baseline plan, so chance is possible. Reopen when a plan builds what the project already has.
+
+## I13. Ask an owner one decision at a time, and hold the plan while one is open (candidate, requirements interview)
+
+- **Problem.** Issue #10. Three questions in one message cannot follow from each other, and a decision left open did not stop a review.
+- **Evidence.** `evals/interview.py` against the skill at 9cda032: an interview request saved no question, and the run stayed `draft`.
+- **Change.** `interview.md`, read only on request, and a gate in `shogun.py` for unchecked items under Open questions.
+- **Check.** Different answers lead to different next questions, an open decision keeps the plan at `needs_input`, and a fully specified request gets no question.
+- **Still open.** A material decision that still needs the owner's confirmation must stay unchecked. In one run the author checked it after the third answer that did not fit, then asked for confirmation. Show a review and a correction with the final wording.
