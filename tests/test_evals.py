@@ -87,8 +87,8 @@ class EvalKitTest(unittest.TestCase):
         self.assertEqual(set(draft["files"]), {"task.md", "context.md", "app.py"} | skill_files)
         exchange = json.loads(draft["prompt"].rsplit("\n", 1)[-1])
         self.assertIn("Work only from this task and its files.", exchange["current"]["documents"]["context.md"])
-        self.assertEqual(draft["argv"][draft["argv"].index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(draft["argv"][draft["argv"].index("--effort") + 1], "xhigh")
+        self.assertEqual(draft["argv"][draft["argv"].index("--model") + 1], "claude-opus-5-6")
+        self.assertEqual(draft["argv"][draft["argv"].index("--effort") + 1], "high")
         self.assertEqual(reader["files"], [])
         self.assertEqual(reader["argv"][reader["argv"].index("--tools") + 1], "")
         folder = self.results / "baseline" / "t1"

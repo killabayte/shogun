@@ -98,12 +98,12 @@ class ShogunTest(unittest.TestCase):
         self.assertEqual(effort(*inherit, SHOGUN_PLANNER_EFFORT="high", CLAUDE_CODE_EFFORT_LEVEL="low")[1], "low")
         run, value = effort(SHOGUN_PLANNER_EFFORT="inherit", CLAUDE_EFFORT="medium")
         self.assertEqual(value, "medium")
-        self.assertEqual(effort("--planner-effort", "high", CLAUDE_EFFORT="medium")[1], "high")
-        self.assertEqual(effort(CLAUDE_EFFORT="medium")[1], "xhigh")
+        self.assertEqual(effort("--planner-effort", "xhigh", CLAUDE_EFFORT="medium")[1], "xhigh")
+        self.assertEqual(effort(CLAUDE_EFFORT="medium")[1], "high")
         copy = self.root / "skill copy"
         shutil.copytree(SKILL, copy, ignore=shutil.ignore_patterns("__pycache__"))
         skill = copy / "SKILL.md"
-        skill.write_text(skill.read_text().replace("effort: xhigh", "effort: max", 1))
+        skill.write_text(skill.read_text().replace("effort: high", "effort: max", 1))
         self.assertEqual(effort(*inherit, helper=copy / "shogun.py")[1], "max")
         self.env = {**base, "CLAUDE_EFFORT": "low"}
         self.cli("status", run)
@@ -153,7 +153,7 @@ class ShogunTest(unittest.TestCase):
                 self.assertIn("requested-reviewer", argv)
                 self.assertIn('model_reasoning_effort="xhigh"', argv)
             else:
-                self.assertIn("claude-opus-5-5", argv)
+                self.assertIn("claude-opus-5-6", argv)
         self.assertFalse((self.project / "injected").exists())
         self.assertEqual((self.run / "plan.md").read_text(), "# draft 3")
         source.write_text("The compatibility requirement changed.")

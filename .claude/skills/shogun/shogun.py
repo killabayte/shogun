@@ -18,7 +18,7 @@ from uuid import uuid4
 
 
 DEFAULTS = {
-    "planner": "claude-opus-5-5", "planner_effort": "xhigh",
+    "planner": "claude-opus-5-6", "planner_effort": "high",
     "reviewer": "gpt-6.3-astra", "reviewer_effort": "xhigh",
 }
 BLOCKING = {"critical", "major", "access"}
@@ -181,20 +181,20 @@ def link_sources(run, paths):
 
 
 def session_effort():
-    """The current Claude Code session's effort, in SKILL.md step 3's order; `xhigh` when unknown."""
+    """The current Claude Code session's effort, in SKILL.md step 3's order; the default planner effort when unknown."""
     for name in ("CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL"):
         if os.getenv(name, "").strip():
             return os.environ[name].strip()
     try:
         text = (Path(__file__).resolve().parent / "SKILL.md").read_text(encoding="utf-8")
     except OSError:
-        return "xhigh"
+        return DEFAULTS["planner_effort"]
     if text.startswith("---\n"):
         for line in text.split("\n---", 1)[0].splitlines()[1:]:
             key, _, value = line.partition(":")
             if key.strip() == "effort" and value.strip():
                 return value.strip()
-    return "xhigh"
+    return DEFAULTS["planner_effort"]
 
 
 def init(args):
