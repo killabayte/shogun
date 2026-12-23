@@ -169,3 +169,14 @@ Live, on Claude Code 2.1.357, with Claude Haiku 4.5 in empty folders: under a pe
 Known limits: the planner keeps `Bash`, so a shell command that the user's rules allow can still write. Denied tools are not reported: the second half of I10 stays open. The judge keeps a read-only shell and the MCP tools of the Codex configuration, which the event check covers after the call.
 Calls: 4 small calls. The review of this change is not counted.
 Field check to do: none.
+
+## Kurama's way on from an open question · 2026-12-23 (candidate)
+
+Base 2dca795 with the change for issue #21, outside a cycle. Issue #23, from the review of the seven projects on 2026-12-23. No real run read, and no code changed.
+Cause: the README told a caller without a chat, such as Kurama, to show an open question and to continue "in a Shogun session with the answer". After such an answer a Kurama run stays paused: Kurama's engine pauses with no step to retry, its `resume --retry` then refuses, and the supported way on is `clarify ID`, which takes the answer as a new user message and starts research and a new plan. Found by reading Kurama's engine at 2b026c6 and again at d865b3f, not in a run.
+Change: two sentences of the README. A standalone run after `claude -p` still continues in a Shogun session with the answer. A Kurama caller answers through the paused Kurama run with `clarify ID`. Words the models read: unchanged.
+Proof: `make test` (47 tests). The two sentences were compared with `plan()`, `wait()`, `retry()` and `next_action()` of Kurama's engine.
+Known limits: no run. Continuing a Kurama run across a Shogun session would be a new contract between the two, and no run has asked for it.
+Correction to the entry above for issue #21, which its review asked for: the call with the flag wrote no file and replied `denied`. A separate call with the helper's argument list, with the model and effort replaced, returned structured output that passed the draft-shape check. The entry gives the first reply more words than it had.
+Calls: none. The review of this change is not counted.
+Field check to do: none.
