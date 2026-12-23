@@ -1,11 +1,30 @@
 SKILLS_DIR ?= $(or $(CLAUDE_CONFIG_DIR),$(HOME)/.claude)/skills
 
-.PHONY: install test
+FAMILY ?= ..
+
+.PHONY: install test test-callers test-family
 install:
 	@python3 install.py "$(SKILLS_DIR)"
 
 test:
 	@python3 -m unittest discover -s tests -v
+
+# Test the callers with this checkout as Shogun: the suites of Shinobi, Niten, Kagami and Kurama, from their clones
+# in FAMILY. Kurama's memory test also needs the Omokage clone and its cryptography package.
+test-callers:
+	@set -eu; family=$$(mktemp -d); trap 'rm -rf "$$family"' EXIT; \
+	for name in shinobi niten kagami kurama omokage; do ln -s "$(abspath $(FAMILY))/$$name" "$$family/$$name"; done; \
+	ln -s "$(CURDIR)" "$$family/shogun"; \
+	test "$$(cd "$$family/shogun" && pwd -P)" = "$$(pwd -P)"; \
+	shogun="$$family/shogun/.claude/skills/shogun/shogun.py"; niten="$$family/niten/skills/niten/scripts/niten.py"; \
+	(cd "$$family/shinobi" && SHINOBI_TEST_SHOGUN="$$shogun" SHINOBI_TEST_NITEN="$$niten" \
+	  SHINOBI_TEST_KAGAMI="$$family/kagami" python3 -m unittest discover -s tests -v); \
+	(cd "$$family/niten" && NITEN_TEST_SHOGUN="$$shogun" python3 -m unittest discover -s tests -v); \
+	(cd "$$family/kagami" && KAGAMI_TEST_SHOGUN="$$shogun" KAGAMI_TEST_NITEN="$$niten" \
+	  python3 -m unittest discover -s tests -v); \
+	(cd "$$family/kurama" && TEST_FAMILY="$$family" python3 -m unittest discover -s tests -v)
+
+test-family: test test-callers
 
 # Live model calls (4 per run): never part of `make test` or CI.
 .PHONY: eval
