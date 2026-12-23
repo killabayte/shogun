@@ -598,10 +598,12 @@ def call_model(role, data, prompt, log, private=False):
             output = Path(directory) / "review.json"
             schema.write_text(encode(response_schema), encoding="utf-8")
             # No app of the Codex account and no agent tool; `multi_agent_v2` would override `agents.enabled`.
-            argv = ["codex", "--disable", "multi_agent_v2", "--disable", "apps", "exec", "--skip-git-repo-check",
-                    "--sandbox", "read-only", "--json", "--model", settings["reviewer"],
+            # No saved memory of other sessions either. The feature switch keeps it out of this call, and the
+            # setting keeps this thread out of later memory generation: each alone leaves the other open.
+            argv = ["codex", "--disable", "multi_agent_v2", "--disable", "apps", "--disable", "memories", "exec",
+                    "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--model", settings["reviewer"],
                     "-c", "model_reasoning_effort=" + encode(settings["reviewer_effort"]),
-                    "-c", "agents.enabled=false",
+                    "-c", "agents.enabled=false", "-c", "memories.generate_memories=false",
                     "--output-schema", str(schema), "-o", str(output), "-"]
             actions, tokens = stream_events(argv, prompt, log)
             reply = read_json(output)
