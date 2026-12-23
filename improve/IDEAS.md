@@ -69,7 +69,7 @@ Two independent reviews (Fable 5.2 and Astra 6.2, 2026-12-06) produced I1 to I10
 - **Check.** Six reviews with the same objection under new IDs show `rounds: 4` at the fourth, and nothing after a new clarification.
 - **Cost.** 1 to 2 hours. The threshold is one constant.
 
-## I10. Give the external planner no edit tools, and report what it was denied (open)
+## I10. Give the external planner no edit tools, and report what it was denied (first half accepted, issue #21; the report open)
 
 - **Problem.** Astra runs read-only (`shogun.py:554`). The planner runs `claude -p` with the user's own permissions (`shogun.py:566-568`), so allowed edit tools reach a call that should only plan. In the other direction, denied tools such as web fetches fail silently: the result's `permission_denials` field is ignored (`shogun.py:571-583`).
 - **Change.** Add `--disallowedTools Edit,Write,NotebookEdit` to the draft call. Return the names and counts of denied tools as `denied_tools`, without their inputs. `SKILL.md`: fetch that material in the session, or tell the user which permission to allow.
