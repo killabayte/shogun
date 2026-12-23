@@ -611,8 +611,10 @@ def call_model(role, data, prompt, log, private=False):
         if role == "consult":
             check_requests(reply)
     else:
+        # The planner returns its draft as text. An edit tool that the user's rules allow must not reach it.
         argv = ["claude", "-p", "--model", settings["planner"], "--effort",
-                settings["planner_effort"], "--output-format", "json", "--json-schema",
+                settings["planner_effort"], "--disallowedTools", "Edit,Write,NotebookEdit",
+                "--output-format", "json", "--json-schema",
                 encode(DRAFT), *(["--no-session-persistence"] if private else [])]
         # An inherited CLAUDE_CODE_EFFORT_LEVEL would outrank --effort in the child.
         env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CODE_EFFORT_LEVEL"}

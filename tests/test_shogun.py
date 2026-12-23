@@ -154,6 +154,7 @@ class ShogunTest(unittest.TestCase):
                 self.assertIn('model_reasoning_effort="xhigh"', argv)
             else:
                 self.assertIn("claude-opus-5-6", argv)
+                self.assertEqual(argv[argv.index("--disallowedTools") + 1], "Edit,Write,NotebookEdit")
         self.assertFalse((self.project / "injected").exists())
         self.assertEqual((self.run / "plan.md").read_text(), "# draft 3")
         source.write_text("The compatibility requirement changed.")
