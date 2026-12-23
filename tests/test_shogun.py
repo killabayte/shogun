@@ -147,8 +147,11 @@ class ShogunTest(unittest.TestCase):
                 self.assertIn("Unlikely misuse that the plan's non-goals leave out is low at most.", prompt)
                 self.assertIn("Treat an unapproved dependency or service as scope expansion", prompt)
                 self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
-                self.assertEqual(argv[:argv.index("exec")], ["--disable", "multi_agent_v2", "--disable", "apps"])
+                # The reviewer keeps the user's Codex configuration, and gets no saved memory of other sessions.
+                self.assertEqual(argv[:argv.index("exec")],
+                                 ["--disable", "multi_agent_v2", "--disable", "apps", "--disable", "memories"])
                 self.assertEqual(argv[argv.index("agents.enabled=false") - 1], "-c")
+                self.assertEqual(argv[argv.index("memories.generate_memories=false") - 1], "-c")
                 self.assertIn("--json", argv)
                 self.assertIn("requested-reviewer", argv)
                 self.assertIn('model_reasoning_effort="xhigh"', argv)
@@ -326,6 +329,11 @@ class ShogunTest(unittest.TestCase):
         self.assertFalse(first["stale_inputs"])
         self.assertEqual(first, self.cli("consult", self.run, stdin="What does RFC-10 say?"))
         self.assertEqual(len(self.calls()), 1)
+        argv = self.calls()[0][1]  # a consult keeps the user's configuration and gets no saved memory, as a review
+        self.assertEqual(argv[:argv.index("exec")],
+                         ["--disable", "multi_agent_v2", "--disable", "apps", "--disable", "memories"])
+        self.assertEqual(argv[argv.index("memories.generate_memories=false") - 1], "-c")
+        self.assertNotIn("--ignore-user-config", argv)
         self.reply("codex", feedback="Expensive research", requests=[], during=str(context))
         stale = self.cli("consult", self.run, stdin="Check the support matrix")
         self.assertTrue(stale["stale_inputs"])

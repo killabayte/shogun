@@ -114,14 +114,14 @@ python3 evals/compare.py --tasks "$tasks" base-<commit> cand-N
 
 There is no held-out sample task yet (`IDEAS.md`). Until there is, write in the ledger that the comparison used only public tasks. Once tasks whose names start with `h` exist, do not read their plans before the candidate is frozen.
 
-You wrote the candidate, so you do not judge it. Astra judges blind: it gets `judge.md`, the sheet without the question counts, and the sample-task files, and works from an empty folder. The command turns delegation and the apps of the Codex account off before the turn, as the review call does. Its answer counts only if the event stream shows a completed turn and no item other than messages and reasoning, because a read-only shell could still open the mapping file.
+You wrote the candidate, so you do not judge it. Astra judges blind: it gets `judge.md`, the sheet without the question counts, and the sample-task files, and works from an empty folder. The command turns delegation, the apps of the Codex account and its saved memories off before the turn, as the review call does, and keeps the judge's thread out of later memory generation. An empty folder does not do that: Codex puts a saved memory into the context before the turn. Its answer counts only if the event stream shows a completed turn and no item other than messages and reasoning, because a read-only shell could still open the mapping file.
 
 ```sh
 judge=$(mktemp -d)
 { cat improve/judge.md
   sed -E 's/ \(the fresh reader asked [0-9]+ questions\)$//' evals/results/compare-base-<commit>-cand-N.md
   find -L "$tasks" -type f -not -path '*/__pycache__/*' | sort | while read -r f; do printf '\n---\n\n## Sample-task file %s\n\n' "${f#$tasks/}"; cat "$f"; done
-} | (cd "$judge" && command codex --disable multi_agent_v2 --disable apps exec --json --skip-git-repo-check --sandbox read-only --model gpt-6.3-astra -c agents.enabled=false -o "$judge/verdict.md" -) > "$judge/events.jsonl"; rc=$?
+} | (cd "$judge" && command codex --disable multi_agent_v2 --disable apps --disable memories exec --json --skip-git-repo-check --sandbox read-only --model gpt-6.3-astra -c agents.enabled=false -c memories.generate_memories=false -o "$judge/verdict.md" -) > "$judge/events.jsonl"; rc=$?
 [ "$rc" = 0 ] && python3 -c "import json,sys;e=[json.loads(l) for l in map(str.strip,open(sys.argv[1])) if l.startswith('{')];k=[x.get('type') for x in e];bad=[x for x in e if str(x.get('type')).startswith('item.') and (x.get('item') or {}).get('type') not in ('agent_message','reasoning')];print('accept' if 'turn.completed' in k and not bad and not {'error','turn.failed'}&set(k) else 'discard')" "$judge/events.jsonl"
 ```
 
