@@ -1,5 +1,8 @@
 name: test
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -11,3 +14,59 @@ jobs:
         with:
           python-version: "3.12"
       - run: make test
+
+  callers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: shogun
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check out Shinobi, which starts a run with its sources and fills three seeded headings
+        uses: actions/checkout@v7
+        with:
+          repository: killabayte/shinobi
+          ref: 8b58cb4496d7d4d71c3c00165ab3ee9fe1ceeaee
+          path: shinobi
+          persist-credentials: false
+      - name: Check out Niten, which implements a reviewed run
+        uses: actions/checkout@v7
+        with:
+          repository: killabayte/niten
+          ref: dc6054507a983281249113f025bd03b6bad4bff9
+          path: niten
+          persist-credentials: false
+      - name: Check out Kagami, which reads the task and the clarifications of a reviewed run
+        uses: actions/checkout@v7
+        with:
+          repository: killabayte/kagami
+          ref: 7562bdbbcc6c895023ad0056e6cf8ef6330ea788
+          path: kagami
+          persist-credentials: false
+      - name: Check out Kurama, which calls draft, review, status and stats
+        uses: actions/checkout@v7
+        with:
+          repository: killabayte/kurama
+          ref: 74af09233053050596317f88bdc6804faa074e3c
+          path: kurama
+          persist-credentials: false
+      - name: Check out Omokage, whose packet Kurama hands to draft with --memory
+        uses: actions/checkout@v7
+        with:
+          repository: killabayte/omokage
+          ref: aebb0c7413864d76245b1879139b5e1e5fd362bc
+          path: omokage
+          persist-credentials: false
+      - run: python -m pip install -r omokage/requirements.txt
+      - name: Run the four callers against this checkout; a skipped test or a missing handoff test fails
+        working-directory: shogun
+        run: |
+          set -o pipefail
+          make test-callers 2>&1 | tee callers.log
+          # The handoff tests of Shinobi and Niten, and Kurama's test of `draft --memory`.
+          for name in test_full_pipeline test_real_shogun_handoff test_memory; do
+            grep -Eq "^$name \(.*\) \.\.\. ok$" callers.log
+          done
+          ! grep -q '\.\.\. skipped' callers.log

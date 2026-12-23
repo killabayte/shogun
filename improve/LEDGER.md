@@ -180,3 +180,13 @@ Known limits: no run. Continuing a Kurama run across a Shogun session would be a
 Correction to the entry above for issue #21, which its review asked for: the call with the flag wrote no file and replied `denied`. A separate call with the helper's argument list, with the model and effort replaced, returned structured output that passed the draft-shape check. The entry gives the first reply more words than it had.
 Calls: none. The review of this change is not counted.
 Field check to do: none.
+
+## The callers in CI · 2026-12-23 (candidate)
+
+Base 2dca795 with the changes for issues #21 and #23, outside a cycle. Issue #22 and I14, from the review of the seven projects on 2026-12-23. No real run read, and the helper is unchanged.
+Cause: Shinobi, Niten, Kagami and Kurama call Shogun, and CI ran Shogun's own suite and nothing else. The Makefile had no target for the callers, which the other six projects have. The workflow started on every push and on every pull request, so a push to a pull-request branch ran it twice.
+Change: `make test-callers` runs the suites of the four callers with this checkout as Shogun, each with a line per test. `make test-family` runs the own suite and then the callers. The workflow starts on a push to `main` and on a pull request. Its new job `callers` checks out Shinobi 8b58cb4, Niten dc60545, Kagami 7562bdb, Kurama 74af092 and Omokage aebb0c7 beside the candidate, installs Omokage's one package and runs the target. The job fails when a test is skipped, and when one of three tests is not reported as passed: Shinobi's `test_full_pipeline`, Niten's `test_real_shogun_handoff` and Kurama's `test_memory`, which hands a packet to `draft --memory`.
+Proof: the script of the new step, run here with the five clones at exactly those commits: Shinobi 66 tests, Niten 25, Kagami 30, Kurama 92, none skipped, exit 0. The two rules on three logs: that log passes; the log without the line of Niten's handoff test fails; the log with the memory test skipped fails. `make test` (47 tests).
+Known limits: the job has not run on GitHub before the pull request. The rules read the lines that the test runner prints, so they depend on that form and on the names of three tests in other projects; a pin moves only on purpose, and a renamed test then fails the job in the open. Kurama's catalogue lists no sibling for Shogun's CI, and its `check` calls that entry stale until Kurama's own pull request follows.
+Calls: none. The review of this change is not counted.
+Field check to do: none.

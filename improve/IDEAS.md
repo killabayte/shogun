@@ -109,3 +109,9 @@ Name the public commands, review fields and editable Background section together
 - **Change.** `interview.md`, read only on request, and a gate in `shogun.py` for unchecked items under Open questions.
 - **Check.** Different answers lead to different next questions, an open decision keeps the plan at `needs_input`, and a fully specified request gets no question.
 - **Still open.** An interview was not shown to lower the requirements that the first plan misses. The sentence about what an answer settles has no baseline run. Both need more than one run of each version.
+
+## I14. Run the callers in CI (accepted, issue #22)
+
+- **Problem.** Issue #22. Shinobi, Niten, Kagami and Kurama call Shogun, and Shogun's CI ran only its own suite. A change to a seeded heading or to the registration of sources could pass here and break Shinobi's handoff, and the break would show at the next release check by hand. Each push to a pull-request branch also ran the workflow twice.
+- **Change.** `make test-callers` runs the four suites with this checkout as Shogun. A second CI job, `callers`, checks out the four callers and Omokage at pinned commits beside the candidate and runs that target. It fails when a test is skipped, and when the handoff tests of Shinobi and Niten or Kurama's test of `draft --memory` are not reported as passed. The workflow starts on a push to `main` and on a pull request, like the other six projects.
+- **Follows.** Kurama's catalogue lists the siblings that each CI tests against. Shogun's entry there changes in a pull request of Kurama's own, after this one.
